@@ -5,10 +5,7 @@ spring:
   application:
     name: eureka-server
 
-  eureka:
-    client:
-      register-with-eureka: false
-      fetch-registry: false
-
-#    instance:
-#      hostname: localhost
+eureka:
+  client:
+    register-with-eureka: false
+    fetch-registry: false
