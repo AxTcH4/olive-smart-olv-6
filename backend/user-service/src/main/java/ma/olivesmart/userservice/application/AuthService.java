@@ -1,0 +1,46 @@
+package ma.olivesmart.userservice.application;
+
+import lombok.RequiredArgsConstructor;
+import ma.olivesmart.userservice.domain.*;
+import ma.olivesmart.userservice.infrastructure.JwtService;
+import ma.olivesmart.userservice.infrastructure.UserRepository;
+import org.springframework.security.crypto.password.PasswordEncoder;
+import org.springframework.stereotype.Service;
+import org.springframework.transaction.annotation.Transactional;
+
+@Service
+@RequiredArgsConstructor
+public class AuthService {
+
+    private final UserRepository userRepository;
+    private final PasswordEncoder passwordEncoder;
+    private final JwtService jwtService;
+
+    @Transactional
+    public User register(String email, String rawPassword, String fullName, Role role) {
+        Role effectiveRole = (role == null) ? Role.FARMER : role;
+        if (effectiveRole == Role.ADMIN) {
+            throw new InvalidRoleException();
+        }
+        String normalizedEmail = email.trim().toLowerCase();
+        if (userRepository.existsByEmail(normalizedEmail)) {
+            throw new EmailAlreadyUsedException();
+        }
+        User user = new User();
+        user.setEmail(normalizedEmail);
+        user.setPasswordHash(passwordEncoder.encode(rawPassword));
+        user.setFullName(fullName.trim());
+        user.setRole(effectiveRole);
+        return userRepository.save(user);
+    }
+
+    @Transactional(readOnly = true)
+    public LoginResult login(String email, String rawPassword) {
+        User user = userRepository.findByEmail(email.trim().toLowerCase())
+                .orElseThrow(InvalidCredentialsException::new);
+        if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
+            throw new InvalidCredentialsException();
+        }
+        return new LoginResult(user, jwtService.generateToken(user), jwtService.getExpirationSeconds());
+    }
+}
