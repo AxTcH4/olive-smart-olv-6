@@ -1,21 +1,18 @@
 server:
-  port: 8083
+  port: 8085
+
 spring:
   application:
-    name: TREE-TRACKING-SERVICE
-    datasource:
-      driver-class-name: com.mysql.cj.jdbc.Driver
-      url: #TODO: add database url
-      username: "root"
-      password: ""
-    jpa:
-      hibernate:
-        ddl-auto: update
-        show-sql: true
+    name: tree-tracking-service
+  datasource:
+    url: jdbc:mysql://localhost:${MYSQL_PORT:3306}/tree_tracking_db
+    username: root
+    password: ${MYSQL_ROOT_PASSWORD:root}
+  jpa:
+    hibernate:
+      ddl-auto: update
 
 eureka:
   client:
     service-url:
       defaultZone: http://localhost:8761/eureka/
-  instance:
-    prefer-ip-address: true
