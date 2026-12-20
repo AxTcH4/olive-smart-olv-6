@@ -1,0 +1,145 @@
+"use client";
+
+import L from "leaflet";
+import "@geoman-io/leaflet-geoman-free";
+import "leaflet/dist/leaflet.css";
+import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { TILE_URL } from "@/lib/config";
+import { cn } from "@/lib/utils";
+import type { PolygonGeometry } from "@/types/domain";
+
+export interface MapShape {
+  id: string;
+  name: string;
+  geometry: PolygonGeometry;
+}
+
+export interface MapPoint {
+  id: string;
+  latitude: number;
+  longitude: number;
+  label: string;
+  color?: string;
+}
+
+export interface LeafletMapProps {
+  shapes?: MapShape[];
+  points?: MapPoint[];
+  /** Enables drawing, editing and removal of a single parcel polygon. */
+  editable?: { value?: PolygonGeometry; onChange: (geometry: PolygonGeometry | null) => void };
+  className?: string;
+}
+
+const STROKE = "#3f6b2a";
+// Text is passed as a node so that labels are never interpreted as HTML.
+const text = (value: string) => document.createTextNode(value) as unknown as HTMLElement;
+const toLatLngs = (geometry: PolygonGeometry) =>
+  geometry.coordinates.map((ring) => ring.slice(0, -1).map(([lng, lat]) => L.latLng(lat, lng)));
+
+export default function LeafletMap({ shapes, points, editable, className }: LeafletMapProps) {
+  const container = useRef<HTMLDivElement>(null);
+  const [map, setMap] = useState<L.Map | null>(null);
+  const isEditable = !!editable;
+  const initialValue = useEffectEvent(() => editable?.value);
+  const emit = useEffectEvent((geometry: PolygonGeometry | null) => editable?.onChange(geometry));
+
+  useEffect(() => {
+    const instance = L.map(container.current!, { center: [31.628, -9.611], zoom: 15 });
+    L.tileLayer(TILE_URL, {
+      maxZoom: 19,
+      attribution: "&copy; OpenStreetMap",
+    }).addTo(instance);
+
+    if (isEditable) {
+      let current: L.Polygon | null = null;
+      const publish = () =>
+        emit(current ? (current.toGeoJSON().geometry as PolygonGeometry) : null);
+      const adopt = (layer: L.Polygon) => {
+        current = layer;
+        layer.on("pm:edit pm:dragend", publish);
+        layer.on("pm:remove", () => {
+          if (current !== layer) return;
+          current = null;
+          publish();
+        });
+      };
+
+      instance.pm.setLang("fr");
+      instance.pm.setPathOptions({ color: STROKE });
+      instance.pm.setGlobalOptions({ allowSelfIntersection: false });
+      instance.pm.addControls({
+        position: "topleft",
+        drawMarker: false,
+        drawCircleMarker: false,
+        drawPolyline: false,
+        drawRectangle: false,
+        drawPolygon: true,
+        drawCircle: false,
+        drawText: false,
+        editMode: true,
+        dragMode: false,
+        cutPolygon: false,
+        removalMode: true,
+        rotateMode: false,
+      });
+      // `null`, not `undefined`, on removal: React Hook Form ignores `undefined`.
+      // A parcel has one contour: a new drawing replaces the previous one.
+      instance.on("pm:create", (event) => {
+        current?.remove();
+        adopt(event.layer as L.Polygon);
+        publish();
+      });
+
+      const value = initialValue();
+      if (value) {
+        const layer = L.polygon(toLatLngs(value), { color: STROKE }).addTo(instance);
+        adopt(layer);
+        instance.fitBounds(layer.getBounds(), { padding: [30, 30], animate: false });
+      }
+    }
+
+    setMap(instance);
+    return () => {
+      // Pending animations would otherwise run against a removed map.
+      instance.stop();
+      instance.remove();
+      setMap(null);
+    };
+  }, [isEditable]);
+
+  useEffect(() => {
+    if (!map) return;
+    const group = L.featureGroup().addTo(map);
+    shapes?.forEach((shape) => {
+      L.polygon(toLatLngs(shape.geometry), { color: STROKE, pmIgnore: true })
+        .bindTooltip(text(shape.name))
+        .addTo(group);
+    });
+    points?.forEach((point) => {
+      L.circleMarker([point.latitude, point.longitude], {
+        radius: 8,
+        color: "#ffffff",
+        weight: 2,
+        fillColor: point.color ?? STROKE,
+        fillOpacity: 1,
+        pmIgnore: true,
+      })
+        .bindTooltip(text(point.label))
+        .addTo(group);
+    });
+    if (group.getLayers().length) map.fitBounds(group.getBounds(), { padding: [30, 30], maxZoom: 17, animate: false });
+    return () => {
+      group.remove();
+    };
+  }, [map, shapes, points]);
+
+  return (
+    <div
+      ref={container}
+      role="region"
+      aria-label="Carte"
+      className={cn("isolate h-96 w-full rounded-lg border", className)}
+    />
+  );
+}
