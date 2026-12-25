@@ -5,9 +5,9 @@ spring:
   application:
     name: decline-risk-service
   datasource:
-    url: ${DECLINE_RISK_DB_URL:jdbc:mysql://localhost:3306/olivesmart_decline_risk?createDatabaseIfNotExist=true&serverTimezone=UTC}
+    url: ${DECLINE_RISK_DB_URL:jdbc:mysql://localhost:${MYSQL_PORT:3306}/decline_risk_db?createDatabaseIfNotExist=true&serverTimezone=UTC}
     username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:}
+    password: ${DB_PASSWORD:${MYSQL_ROOT_PASSWORD:root}}
   jpa:
     hibernate:
       ddl-auto: update

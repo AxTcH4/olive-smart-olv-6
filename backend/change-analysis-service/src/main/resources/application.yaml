@@ -5,9 +5,9 @@ spring:
   application:
     name: change-analysis-service
   datasource:
-    url: ${CHANGE_ANALYSIS_DB_URL:jdbc:mysql://localhost:3306/olivesmart_change_analysis?createDatabaseIfNotExist=true&serverTimezone=UTC}
+    url: ${CHANGE_ANALYSIS_DB_URL:jdbc:mysql://localhost:${MYSQL_PORT:3306}/change_analysis_db?createDatabaseIfNotExist=true&serverTimezone=UTC}
     username: ${DB_USERNAME:root}
-    password: ${DB_PASSWORD:}
+    password: ${DB_PASSWORD:${MYSQL_ROOT_PASSWORD:root}}
   jpa:
     hibernate:
       ddl-auto: update

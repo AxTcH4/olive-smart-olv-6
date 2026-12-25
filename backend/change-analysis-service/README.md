@@ -131,8 +131,8 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | Variable | Défaut |
 |---|---|
 | `CHANGE_ANALYSIS_PORT` | `8082` |
-| `CHANGE_ANALYSIS_DB_URL` | `jdbc:mysql://localhost:3306/olivesmart_change_analysis?createDatabaseIfNotExist=true&serverTimezone=UTC` |
-| `DB_USERNAME` / `DB_PASSWORD` | `root` / vide |
+| `CHANGE_ANALYSIS_DB_URL` | `jdbc:mysql://localhost:3306/change_analysis_db?createDatabaseIfNotExist=true&serverTimezone=UTC` |
+| `DB_USERNAME` / `DB_PASSWORD` | `root` / `MYSQL_ROOT_PASSWORD` (`root` par défaut, comme `ifra/docker-compose.yaml`) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
 | `WORKERS_URL` | `http://localhost:8000` |
 | `IMAGERY_PROVIDER` | `local-archive` |

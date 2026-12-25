@@ -107,8 +107,8 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | Variable | Défaut |
 |---|---|
 | `DECLINE_RISK_PORT` | `8085` |
-| `DECLINE_RISK_DB_URL` | `jdbc:mysql://localhost:3306/olivesmart_decline_risk?createDatabaseIfNotExist=true&serverTimezone=UTC` |
-| `DB_USERNAME` / `DB_PASSWORD` | `root` / vide |
+| `DECLINE_RISK_DB_URL` | `jdbc:mysql://localhost:3306/decline_risk_db?createDatabaseIfNotExist=true&serverTimezone=UTC` |
+| `DB_USERNAME` / `DB_PASSWORD` | `root` / `MYSQL_ROOT_PASSWORD` (`root` par défaut, comme `ifra/docker-compose.yaml`) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
 
 ## Tests
