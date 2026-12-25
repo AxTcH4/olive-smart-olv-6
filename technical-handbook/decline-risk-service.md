@@ -19,6 +19,8 @@ garder l'historique des évaluations et fournir la liste priorisée des arbres �
 | `@ConfigurationProperties` | Seuils, poids, persistance et saison configurables sans recompiler |
 | OpenFeign + Eureka | Lecture des arbres dans tree-tracking-service |
 | RabbitMQ (Spring AMQP) | Publication de `RiskAssessmentCompleted` pour field-inspection-service |
+| Spring Security (resource server JWT) | Protection des endpoints du service, en plus de la gateway (sections 2.5 et 5.1) |
+| Micrometer, Prometheus, OpenTelemetry | Métriques, traces vers Tempo, logs reliés aux traces (section J) |
 
 ## 4. Architecture
 ```
@@ -27,8 +29,8 @@ services/      RiskAssessmentService, RiskRuleEngine
 repositories/  repositories JPA
 entities/      RiskAnalysis, RiskChronologyEntry
 domains/       RiskStatus, ChangeIndicators, RiskAssessmentCommand, RiskEvaluation
-dtos/, mappers/, exceptions/, config/ (RiskRuleProperties)
-integrations/  TreeTrackingClient, stub/
+dtos/, mappers/, exceptions/, config/ (RiskRuleProperties, SecurityConfig)
+integrations/  TreeTrackingClient, stub/, messaging/, security/ (jeton de service)
 ```
 Même organisation que field-inspection-service, d'après la section 6.1 du rapport.
 
@@ -50,23 +52,32 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 | `POST /internal/risk-assessments` | `{analysisJobId, parcelId, analysisDate, indicators[]}` | 201 + arbres évalués et ignorés |
 | `GET /api/trees/{treeId}/risk-assessments` | | historique `{treeId, declineScore, status, evaluatedAt}[]` |
 | `GET /api/parcels/{parcelId}/risk-assessments` | | risque courant de chaque arbre |
-| `GET /internal/inspection-candidates?parcelId=&limit=` | | candidats avec position |
+| `GET /internal/inspection-candidates?parcelId=&limit=` | | `ApiResponse` : candidats dans `data`, avec position |
+
+Tous les endpoints demandent un jeton ; `/internal/**` n'est appelé que par les autres services.
 
 ## 7. Implementation
 - Seuils par défaut issus de la calibration du Siamese v2 : 0,5063 (modéré), 0,7185 (élevé), 0,9308 (alerte forte).
 - `INSPECTION_REQUIRED` si risque élevé deux analyses de suite, ou score ≥ 0,9308.
 - Poids de la surface de couronne et de la verdure à 0 tant qu'ils ne sont pas calibrés avec le terrain.
 - Contrainte d'unicité (arbre, analyse) sur la chronologie, colonnes `updatable = false`.
+- Sécurité : jetons HS256 de user-service validés avec `JWT_SECRET` ; jeton de service sur l'appel à tree-tracking-service.
+- Observabilité : `/actuator/prometheus` (`olivesmart_risk_assessments_total{status}`, `olivesmart_risk_skipped_total{reason}`),
+  traces OTLP, `[traceId-spanId]` dans les logs.
 
 ## 8. Technical Decisions
 - **Valeurs tirées de l'étude du modèle** plutôt qu'inventées : le rapport demande des seuils configurables sans en fixer.
 - **Un risque courant par arbre + une chronologie** : lecture rapide de l'état actuel, historique complet conservé.
 - **Événement publié après le commit** : un consommateur ne reçoit jamais une évaluation annulée ; si RabbitMQ ne
   répond pas, l'évaluation reste valide et l'endpoint des candidats sert de solution de repli.
+- **`ApiResponse` aussi sur `/internal/**`** : le rapport (section 5.1) l'impose pour tous les contrats ; les
+  clients lisent `data`.
+- **`/actuator/prometheus` ouvert** comme `health`, lu sur le réseau interne, jamais routé par la gateway.
 - **Indicateurs non fiables ignorés** : on ne donne pas de statut quand le modèle lui-même signale que l'image est inutilisable.
 
 ## 9. Limitations
 - Les poids et les coefficients saisonniers devront être recalibrés avec les inspections terrain (données de référence).
+- Pas encore de règle par rôle : tout jeton valide est accepté.
 - La règle de persistance suppose des analyses régulières ; deux analyses éloignées dans le temps comptent comme consécutives.
 
 ## 10. Defense Questions
@@ -75,3 +86,7 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - *D'où viennent les seuils ?* De la calibration du modèle sur la Validation OQDS, pas du Test.
 - *Que se passe-t-il si Tree Tracking ne répond pas ?* 503, rien n'est enregistré, change-analysis marque le job en échec.
 - *Pourquoi l'historique est-il immuable ?* Traçabilité : on doit pouvoir expliquer chaque décision d'inspection.
+- *Pourquoi protéger `/internal/**` s'il n'est pas exposé ?* Le rapport (section 2.5.3) refuse que la sécurité repose
+  seulement sur la gateway : un appel interne doit lui aussi présenter un jeton (utilisateur ou service).
+- *Que mesure-t-on ?* Le nombre d'arbres par niveau de risque, et les arbres ignorés par raison. Une hausse soudaine
+  de HIGH_RISK se voit dans Grafana.

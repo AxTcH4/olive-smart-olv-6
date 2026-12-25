@@ -24,6 +24,8 @@ risque, puis met les indicateurs à disposition.
 | OpenFeign + Eureka | Appels vers user-service, tree-tracking-service, decline-risk-service |
 | Feign avec URL configurée | Appels vers les workers Python (hors Eureka) |
 | RestClient | Catalogue STAC Copernicus |
+| Spring Security (resource server JWT) | Protection des endpoints du service, en plus de la gateway (sections 2.5 et 5.1) |
+| Micrometer, Prometheus, OpenTelemetry | Métriques, traces vers Tempo, logs reliés aux traces (section J) |
 
 ## 4. Architecture
 ```
@@ -32,8 +34,8 @@ services/      AnalysisJobService (création, consultation), AnalysisOrchestrato
 repositories/  repositories JPA
 entities/      AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators
 domains/       AnalysisStatus
-dtos/, mappers/, exceptions/, config/
-integrations/  clients Feign, imagerie, stub/
+dtos/, mappers/, exceptions/, config/ (dont SecurityConfig)
+integrations/  clients Feign, imagerie, stub/, messaging/, security/ (jeton de service)
 ```
 Même organisation que field-inspection-service, d'après la section 6.1 du rapport.
 
@@ -67,6 +69,10 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - Enveloppe d'événement du rapport (section 4.3.4), `correlationId` = `jobId` ; message rejoué ignoré si le job n'est
   plus `PENDING` ; message illisible envoyé dans la file `.dlq` ; RabbitMQ indisponible -> 503 `MESSAGE_BROKER_UNAVAILABLE`.
 - Profil `stub` : remplace user-service et tree-tracking-service tant qu'ils ne sont pas livrés.
+- Sécurité : jetons HS256 de user-service validés avec `JWT_SECRET` ; 401 au format `ApiResponse`. Les appels
+  Feign portent un jeton de service, puisque le consommateur RabbitMQ n'a pas de jeton utilisateur.
+- Observabilité : `/actuator/prometheus` (`olivesmart_analysis_jobs_total`, `olivesmart_analysis_duration_seconds`),
+  traces OTLP, `[traceId-spanId]` dans les logs.
 
 ## 8. Technical Decisions
 - **RabbitMQ pour lancer l'analyse** : le rapport le choisit pour les traitements longs (section 2.3.4). La file
@@ -76,11 +82,16 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - **Change Analysis transmet les observations à Tree Tracking** (figure 15 et tableau 34 du rapport), le worker ne
   connaît pas Tree Tracking.
 - **Archive locale très haute résolution pour la démo** : Sentinel-2 est trop grossier pour les couronnes.
+- **JWT HS256 avec le secret partagé** : c'est le choix de user-service, qui émet les jetons, et de la gateway.
+- **`/actuator/prometheus` ouvert** comme `health` : Prometheus le lit sur le réseau interne. Il n'est pas routé par
+  la gateway.
 
 ## 9. Limitations
 - Un job interrompu en cours d'exécution n'est pas repris automatiquement (il passe en `FAILED`).
 - Les endpoints parcelles de user-service ne sont pas encore spécifiés (`GET /api/parcels/{id}` à confirmer).
 - Le profil `stub` fait un suivi d'arbres minimal (plus proche voisin), pas l'algorithme de tree-tracking-service.
+- La stack Grafana (Prometheus, Loki, Alloy, Tempo) n'est pas encore dans `ifra/` : le service est prêt à y être branché.
+- Pas encore de règle par rôle : tout jeton valide est accepté (les rôles sont lus, `ROLE_SERVICE` compris).
 
 ## 10. Defense Questions
 - *Pourquoi 202 et pas 200 ?* La ressource n'est pas encore produite ; 202 indique un traitement accepté et en cours.
@@ -90,3 +101,9 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - *Pourquoi RabbitMQ et pas seulement `@Async` ?* La demande survit à un redémarrage, le nombre d'analyses simultanées
   est réglé par les consommateurs, et d'autres services peuvent écouter les événements.
 - *Et si le même message arrive deux fois ?* Le job n'est plus `PENDING`, le message est ignoré.
+- *Pourquoi protéger le service alors que la gateway vérifie déjà le jeton ?* Le rapport (section 2.5.3) demande que
+  la sécurité ne repose pas seulement sur la gateway. Un appel direct au service, sans passer par elle, est refusé.
+- *Comment un service s'authentifie-t-il auprès d'un autre ?* Avec un jeton court (rôle `SERVICE`), signé avec le
+  même secret que user-service.
+- *Comment suivre une analyse de bout en bout ?* Avec une seule trace : `traceparent` passe par Feign, par RabbitMQ
+  et par les workers Python. Dans Grafana, on passe d'un log (`traceId`) à sa trace dans Tempo.
