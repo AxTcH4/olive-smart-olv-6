@@ -22,8 +22,9 @@ spring:
 
             - id: field-inspection-service
               uri: lb://FIELD-INSPECTION-SERVICE
+              order: -10
               predicates:
-                - Path=/api/inspections/**
+                - Path=/api/inspections/**,/api/inspection-missions/**,/api/reference-data/inspections,/api/trees/*/inspections
 
 eureka:
   client:

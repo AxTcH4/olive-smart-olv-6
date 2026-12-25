@@ -23,8 +23,7 @@ public class SecurityConfig {
         return http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .authorizeExchange(auth -> auth
-                        .pathMatchers("/api/auth/**", "/actuator/health").permitAll()
-                        .pathMatchers("/actuator/health", "/actuator/prometheus").permitAll()
+                        .pathMatchers("/api/auth/**", "/actuator/health", "/actuator/prometheus").permitAll()
                         .anyExchange().authenticated())
                 .exceptionHandling(e -> e
                         .authenticationEntryPoint(errorHandler)
