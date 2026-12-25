@@ -1,21 +1,50 @@
 server:
-  port: 8084
+  port: ${DECLINE_RISK_PORT:8085}
+
 spring:
   application:
-    name: DECLINE-RISK-SERVICE
-    datasource:
-      driver-class-name: com.mysql.cj.jdbc.Driver
-      url: #TODO: add database url
-      username: "root"
-      password: ""
-    jpa:
-      hibernate:
-        ddl-auto: update
-        show-sql: true
+    name: decline-risk-service
+  datasource:
+    url: ${DECLINE_RISK_DB_URL:jdbc:mysql://localhost:3306/olivesmart_decline_risk?createDatabaseIfNotExist=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 5000
 
 eureka:
   client:
     service-url:
-      defaultZone: http://localhost:8761/eureka/
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
   instance:
     prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+
+# Paramètres du RiskRuleEngine. Valeurs initiales issues de la calibration du Siamese v2 (Validation OQDS),
+# à recalibrer avec les inspections terrain. Changer rules-version à chaque modification.
+olivesmart:
+  risk:
+    rules-version: v1
+    weights:
+      change-score: 1.0
+      crown-area-loss: 0.0
+      vegetation-loss: 0.0
+    thresholds:
+      moderate: 0.5063
+      high: 0.7185
+      strong: 0.9308
+    consecutive-high-for-inspection: 2
+    seasonal-factors: {}
