@@ -1,0 +1,77 @@
+# Change Analysis Service
+
+## 1. Purpose
+Piloter une analyse temporelle d'une parcelle : l'utilisateur donne une parcelle et une période, le service enchaîne la
+recherche des images, la détection des couronnes, le suivi des arbres, le calcul des changements et l'évaluation du
+risque, puis met les indicateurs à disposition.
+
+## 2. Fundamental Concepts
+- **Job asynchrone** : le traitement dure plusieurs minutes ; la requête HTTP rend la main tout de suite (202) avec un
+  `jobId`, et le client interroge le statut (polling).
+- **Cycle de vie** : `PENDING -> RUNNING -> COMPLETED` ou `FAILED` avec un `failureCode` stable.
+- **Orchestration** : un composant (AnalysisOrchestrator) appelle les autres services dans l'ordre et arrête le job au
+  premier échec.
+- **Acquisition** : une image d'une date donnée ; une analyse en demande au moins deux.
+
+## 3. Technologies
+| Technologie | Pourquoi |
+|---|---|
+| Spring Boot 4.2, Spring Data JPA, MySQL | Service métier et persistance des jobs |
+| `@Async` + ThreadPoolTaskExecutor | Exécution hors du thread HTTP, nombre d'analyses simultanées limité |
+| OpenFeign + Eureka | Appels vers user-service, tree-tracking-service, decline-risk-service |
+| Feign avec URL configurée | Appels vers les workers Python (hors Eureka) |
+| RestClient | Catalogue STAC Copernicus |
+
+## 4. Architecture
+```
+presentation/    AnalysisJobController, GlobalExceptionHandler, dto/, mapper/
+application/     AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution)
+domain/          AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators, AnalysisStatus, exception/
+infrastructure/  persistence/, config/, client/ (Feign, imagerie, stub)
+```
+
+## 5. Workflow
+1. `POST /api/tree-changes/jobs` : contrôle de la période, lecture de la parcelle (géométrie) dans user-service,
+   création du job `PENDING`, réponse 202.
+2. L'orchestrateur passe le job en `RUNNING`.
+3. Recherche des acquisitions de la période (archive locale ou Copernicus).
+4. Image Processing Worker : observations par acquisition.
+5. tree-tracking-service : envoi des lots d'observations, lecture des snapshots de la parcelle.
+6. Change Detection Worker : indicateurs par arbre, enregistrés dans `change_indicators`.
+7. decline-risk-service : évaluation du risque.
+8. Job `COMPLETED` ; en cas d'erreur, `FAILED` avec le code de l'étape (par exemple `INCOMPATIBLE_RESOLUTION`).
+
+## 6. Inputs and Outputs
+| Endpoint | Entrée | Sortie |
+|---|---|---|
+| `POST /api/tree-changes/jobs` | `{parcelId, dateFrom, dateTo}` | 202 + `AnalysisJobResponse` |
+| `GET /api/tree-changes/jobs/{jobId}` | | statut, dates, `failureCode`, `statusMessage`, `modelVersion` |
+| `GET /api/tree-changes/jobs/{jobId}/results` | | `ChangeIndicatorsDTO[]` (409 si pas terminé) |
+| `GET /api/tree-changes/jobs?parcelId=&status=` | filtres | liste des jobs |
+| `POST /internal/tree-changes/jobs/{jobId}/complete` | `{status, failureCode, statusMessage}` | job mis à jour |
+
+## 7. Implementation
+- Les exceptions métier (`InvalidParcelException`, `AnalysisJobNotFoundException`...) ne connaissent pas HTTP ; le
+  `GlobalExceptionHandler` choisit le statut et renvoie `ApiResponse.failure`.
+- Les erreurs des services appelés sont reprises dans `failureCode` (`RemoteCalls`).
+- L'identifiant d'acquisition est dérivé de la source, de la référence et de la date : la même image garde le même
+  identifiant d'une analyse à l'autre.
+- Au redémarrage, un job resté `RUNNING` passe en `FAILED` (`INTERRUPTED`).
+- Profil `stub` : remplace user-service et tree-tracking-service tant qu'ils ne sont pas livrés.
+
+## 8. Technical Decisions
+- **`@Async` plutôt que RabbitMQ** : le rapport rend le broker optionnel ; l'exécuteur suffit pour un service.
+- **Change Analysis transmet les observations à Tree Tracking** (figure 15 et tableau 34 du rapport), le worker ne
+  connaît pas Tree Tracking.
+- **Archive locale très haute résolution pour la démo** : Sentinel-2 est trop grossier pour les couronnes.
+
+## 9. Limitations
+- Un job interrompu par un redémarrage n'est pas repris automatiquement.
+- Les endpoints parcelles de user-service ne sont pas encore spécifiés (`GET /api/parcels/{id}` à confirmer).
+- Le profil `stub` fait un suivi d'arbres minimal (plus proche voisin), pas l'algorithme de tree-tracking-service.
+
+## 10. Defense Questions
+- *Pourquoi 202 et pas 200 ?* La ressource n'est pas encore produite ; 202 indique un traitement accepté et en cours.
+- *Que se passe-t-il si le worker plante ?* Le job passe en `FAILED` avec le code renvoyé ; il ne reste jamais bloqué.
+- *Comment éviter deux analyses identiques en parallèle ?* 409 `JOB_ALREADY_RUNNING` pour la même parcelle et période.
+- *Pourquoi les workers ne sont pas dans Eureka ?* Ce sont des composants Python techniques ; leur URL est configurée.
