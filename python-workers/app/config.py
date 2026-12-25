@@ -22,3 +22,9 @@ COPERNICUS_TOKEN_URL = os.environ.get(
     "COPERNICUS_TOKEN_URL",
     "https://identity.dataspace.copernicus.eu/auth/realms/CDSE/protocol/openid-connect/token")
 COPERNICUS_PROCESS_URL = os.environ.get("COPERNICUS_PROCESS_URL", "https://sh.dataspace.copernicus.eu/api/v1/process")
+
+# Observabilité (rapport, section J) : mêmes variables que les services Java.
+# Traces OTLP/HTTP vers Tempo ; vide = pas d'export (les traces restent locales).
+OTEL_TRACES_ENDPOINT = os.environ.get("OTEL_TRACES_ENDPOINT", "")
+TRACING_SAMPLING_PROBABILITY = float(os.environ.get("TRACING_SAMPLING_PROBABILITY", "0.1"))
+LOG_LEVEL = os.environ.get("OLIVESMART_LOG_LEVEL", "INFO")

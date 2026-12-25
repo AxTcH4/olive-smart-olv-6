@@ -104,6 +104,20 @@ empreinte SHA-256 au démarrage. Le détecteur est choisi selon la résolution d
 donc pas de suivre les arbres un par un ; le worker le refuse explicitement au lieu de produire des résultats faux.
 Le téléchargement Sentinel-2 est en place pour le jour où une source plus fine sera branchée sur le même contrat.
 
+## Observabilité (rapport, section J)
+
+Les workers suivent le même plan que les services Java (stack Grafana).
+
+- **Traces** : OpenTelemetry (instrumentation FastAPI et httpx), `service.name=python-workers`, export OTLP/HTTP
+  vers Tempo. FastAPI reprend l'en-tête `traceparent` envoyé par change-analysis-service : les traitements
+  apparaissent dans la trace de l'analyse, avec un span `image-processing job` ou `change-detection job`.
+  Sans `OTEL_TRACES_ENDPOINT`, rien n'est exporté.
+- **Métriques** : `GET /metrics` au format Prometheus. Ce chemin n'est pas routé par la gateway.
+  - `olivesmart_worker_http_requests_total{method, route, status}` et `olivesmart_worker_http_request_duration_seconds` ;
+  - `olivesmart_worker_job_duration_seconds{worker, outcome}` : durée d'un traitement complet.
+  Les étiquettes utilisent le modèle de route (`/processing/jobs/{job_id}`), jamais l'identifiant du job.
+- **Logs** : sortie standard, au format `[python-workers,trace_id,span_id]`. Alloy les collecte vers Loki.
+
 ## Lancer
 
 ```bash
@@ -120,6 +134,9 @@ set OLIVESMART_IMAGE_ROOTS=D:\archive_images
 | `OLIVESMART_STORAGE_DIR` | `python-workers/storage` | Images téléchargées et observations par job (non versionné) |
 | `OLIVESMART_THREADS` | `4` | Threads ONNX Runtime |
 | `COPERNICUS_CLIENT_ID`, `COPERNICUS_CLIENT_SECRET` | (vide) | Client OAuth du Copernicus Data Space, pour `SENTINEL2` |
+| `OTEL_TRACES_ENDPOINT` | (vide) | Export des traces, par ex. `http://localhost:4318/v1/traces` (Tempo) |
+| `TRACING_SAMPLING_PROBABILITY` | `0.1` | Part des traces gardées ; une trace déjà échantillonnée en amont reste gardée |
+| `OLIVESMART_LOG_LEVEL` | `INFO` | Niveau des logs `olivesmart` |
 
 Documentation interactive : `http://localhost:8000/docs`.
 
@@ -131,6 +148,8 @@ Documentation interactive : `http://localhost:8000/docs`.
 
 - `tests/test_api.py` : flux complet sur des images synthétiques, refus d'une image à 10 m, chemin interdit, requête
   invalide, ordre des appels.
+- `tests/test_telemetry.py` : `/metrics` au format Prometheus, trace de change-analysis-service reprise
+  (`traceparent`).
 - `tests/test_siamese_reference.py` : vérifie que les scores du worker sont ceux de l'étude sur le Test OQDS. Il
   demande les données OQDS (non versionnées) : `OQDS_DIR` doit contenir `raster_data/2019_WV2_RGB.tif`,
   `raster_data/2021_WV2_RGB.tif`, `oqds_features_splits.csv` et `test_predictions.csv`.
@@ -141,7 +160,8 @@ Documentation interactive : `http://localhost:8000/docs`.
 app/
 ├── main.py                  application FastAPI, chargement des modèles, /health
 ├── config.py                variables d'environnement
-├── common/                  enveloppe ApiResponse, DTO communs, lecture des GeoTIFF, stockage par job
+├── common/                  enveloppe ApiResponse, DTO communs, lecture des GeoTIFF, stockage par job,
+│                            telemetry.py (traces, /metrics, logs)
 ├── image_processing/        imagery.py (archive locale, Copernicus), opencv_crowns.py, yolo_crowns.py, service, router
 └── change_detection/        siamese.py (modèle et garde-fous), service, router
 models/                      ONNX et fiches JSON
