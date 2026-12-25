@@ -1,13 +1,21 @@
 name: Python worker
-description: Syntax-check the Python workers. Dependencies are not installed and no tests exist yet.
+description: Install the Python workers and run their tests. The OQDS reference test is skipped because the rasters are not versioned.
 
 runs:
   using: composite
   steps:
     - uses: actions/setup-python@v7
       with:
-        python-version: "3.14"
+        python-version: "3.12"
+        cache: pip
+        cache-dependency-path: python-workers/requirements.txt
 
-    - name: Compile all sources
+    - name: Install dependencies
       shell: bash
-      run: python -m compileall -q python-workers
+      working-directory: python-workers
+      run: python -m pip install -r requirements.txt
+
+    - name: Run tests
+      shell: bash
+      working-directory: python-workers
+      run: python -m pytest -q

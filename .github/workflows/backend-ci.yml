@@ -95,3 +95,15 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - uses: ./.github/actions/java-service/tree-tracking
+
+  change-analysis:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/change-analysis
+
+  decline-risk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/decline-risk
