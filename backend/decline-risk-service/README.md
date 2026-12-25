@@ -48,6 +48,20 @@ Réponse `data` : `{analysisJobId, evaluatedCount, inspectionCandidateCount, ass
 Un même `analysisJobId` n'est jamais compté deux fois pour un arbre (`ALREADY_EVALUATED`) : un nouvel envoi après
 une erreur réseau ne fausse pas la règle de persistance.
 
+### `GET /internal/inspection-candidates` (format définitif)
+
+Réponse `ApiResponse<List<InspectionCandidateDTO>>`, comme tous les endpoints (rapport, section 5.1) : la liste est
+dans `data`. Un jeton est obligatoire (voir Sécurité).
+
+```json
+{"success": true, "message": "...", "error": null, "timestamp": "...",
+ "data": [{"treeId": "uuid", "parcelId": "uuid", "riskAnalysisId": "uuid", "declineScore": 0.95,
+           "status": "INSPECTION_REQUIRED", "representativeLatitude": 40.72, "representativeLongitude": 17.48,
+           "evaluatedAt": "2026-12-25T21:40:20Z"}]}
+```
+
+`parcelId` est optionnel ; `limit` vaut 100 par défaut (de 1 à 1000).
+
 ## RiskRuleEngine
 
 1. **Score de dépérissement** : moyenne pondérée de `changeScore`, de la perte de surface de couronne
@@ -108,6 +122,34 @@ Tout est dans `application.yaml`, sous `olivesmart.risk`. `rules-version` doit �
   Field Inspection crée sa propre file et la lie à cette clé. Si RabbitMQ ne répond pas, l'évaluation reste
   enregistrée et les candidats restent lisibles par `GET /internal/inspection-candidates`.
 
+## Sécurité (rapport, sections 2.5 et 5.1)
+
+Le service protège ses propres endpoints, en plus de la gateway (Spring Security, resource server JWT).
+
+- Jetons **HS256** signés avec `JWT_SECRET`, le même secret que user-service (qui émet les jetons) et la gateway.
+  Le claim `roles` devient `ROLE_USER`, `ROLE_ADMIN` ou `ROLE_SERVICE`.
+- `/api/**` et `/internal/**` : jeton obligatoire, sinon **401** `UNAUTHENTICATED` au format `ApiResponse`.
+- `/internal/**` n'est pas routé par la gateway : seuls les autres services l'appellent.
+- Appels sortants (Feign, vers tree-tracking-service) : le service ajoute un **jeton de service** court (5 min, sujet
+  `decline-risk-service`, rôle `SERVICE`), signé avec le même secret.
+- Ouverts sans jeton : `/actuator/health`, `/actuator/info`, `/actuator/prometheus`, pour la supervision.
+  **Ne pas les router par la gateway.**
+- `OLIVESMART_SECURITY_ENABLED=false` coupe le contrôle (tests, démonstration locale), comme dans field-inspection-service.
+
+## Observabilité (rapport, section J)
+
+- **Métriques** : `GET /actuator/prometheus` (Micrometer), étiquette `application="decline-risk-service"`. En plus des métriques
+  JVM, HTTP, RabbitMQ et Feign :
+  - `olivesmart_risk_assessments_total{status}` : arbres évalués par niveau de risque ;
+  - `olivesmart_risk_skipped_total{reason}` : arbres non évalués, par raison.
+- **Traces** : Micrometer Tracing avec le pont OpenTelemetry, export OTLP/HTTP vers Tempo (`OTEL_TRACES_ENDPOINT`).
+  L'évaluation reprend la trace de change-analysis-service (en-tête `traceparent`), et `RiskAssessmentCompleted`
+  la transmet à field-inspection-service (`observation-enabled`).
+- **Logs** : sortie standard, avec `[traceId-spanId]` sur chaque ligne. Alloy les collecte vers Loki, et on passe
+  d'un log à sa trace dans Grafana.
+- Mêmes propriétés que field-inspection-service : échantillonnage `TRACING_SAMPLING_PROBABILITY` (0.1). Les
+  métriques et les logs ne partent pas en OTLP, puisque Prometheus et Alloy les récupèrent eux-mêmes.
+
 ## Lancer
 
 Prérequis : JDK 25 (le module `api-contract` est compilé pour Java 25), MySQL, RabbitMQ, Eureka
@@ -129,6 +171,10 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | `MESSAGING_ENABLED` | `true` (`false` : pas de publication, utilisé par les tests) |
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
 | `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `olivesmart` / `olivesmart` (comme `.env.example`) |
+| `JWT_SECRET` | secret de développement de `.env.example` ; le même dans tous les services |
+| `OLIVESMART_SECURITY_ENABLED` | `true` |
+| `OTEL_TRACES_ENDPOINT` | `http://localhost:4318/v1/traces` (Tempo) |
+| `TRACING_SAMPLING_PROBABILITY` | `0.1` |
 
 ## Tests
 
@@ -141,6 +187,9 @@ mvn test
   historique, idempotence, indicateurs invalides, arbre inconnu, arbre d'une autre parcelle, arbre en double.
 - `RiskEventPublisherTest` : enveloppe de `RiskAssessmentCompleted`, candidats avec `riskAnalysisId`, broker
   indisponible sans échec de l'évaluation.
+- `SecurityAndMetricsTest` (sécurité activée, vrais jetons HS256) : 401 sans jeton et avec un mauvais secret, jeton
+  user-service accepté, `/internal/inspection-candidates` accepté avec un jeton de service, jeton ajouté aux appels
+  Feign, `/actuator/prometheus` ouvert.
 
 ## Structure
 
@@ -158,8 +207,9 @@ dtos/          contrats JSON du rapport (section 5.3)
 mappers/       RiskMapper (DTO <-> objets métier)
 exceptions/    exceptions métier, GlobalExceptionHandler (exceptions -> ApiResponse)
 integrations/  TreeTrackingClient (Feign), stub/
+               security/ : ServiceTokenProvider, ServiceTokenInterceptor (jeton de service pour Feign)
                messaging/ : RiskEventPublisher, IntegrationEvent, RiskAssessmentCompletedPayload
-config/        RiskRuleProperties (seuils et poids), RabbitConfig, MessagingProperties
+config/        SecurityConfig (JWT), RiskRuleProperties (seuils et poids), RabbitConfig, MessagingProperties
 ```
 
 Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
