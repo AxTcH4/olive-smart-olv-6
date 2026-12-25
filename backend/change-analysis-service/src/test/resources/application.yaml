@@ -9,6 +9,12 @@ spring:
 eureka:
   client:
     enabled: false
+management:
+  health:
+    rabbit:
+      enabled: false
 olivesmart:
+  messaging:
+    enabled: false
   workers:
     url: http://localhost:1

@@ -2,6 +2,7 @@ package ma.olivesmart.analysisservice.services;
 
 import ma.olivesmart.analysisservice.entities.AnalysisAcquisitionReference;
 import ma.olivesmart.analysisservice.entities.AnalysisJob;
+import ma.olivesmart.analysisservice.config.MessagingProperties;
 import ma.olivesmart.analysisservice.domains.AnalysisStatus;
 import ma.olivesmart.analysisservice.entities.ChangeIndicators;
 import ma.olivesmart.analysisservice.exceptions.AnalysisFailureException;
@@ -28,7 +29,6 @@ import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
 import org.springframework.context.event.EventListener;
-import org.springframework.scheduling.annotation.Async;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
@@ -54,6 +54,8 @@ public class AnalysisOrchestrator {
     private final ChangeDetectionClient changeDetectionClient;
     private final DeclineRiskClient declineRiskClient;
     private final RemoteCalls remoteCalls;
+    private final MessagingProperties messagingProperties;
+    private final Instant startedAt = Instant.now();
 
     public AnalysisOrchestrator(AnalysisJobRepository jobRepository,
                                 AnalysisAcquisitionReferenceRepository acquisitionRepository,
@@ -63,7 +65,8 @@ public class AnalysisOrchestrator {
                                 TreeTrackingClient treeTrackingClient,
                                 ChangeDetectionClient changeDetectionClient,
                                 DeclineRiskClient declineRiskClient,
-                                RemoteCalls remoteCalls) {
+                                RemoteCalls remoteCalls,
+                                MessagingProperties messagingProperties) {
         this.jobRepository = jobRepository;
         this.acquisitionRepository = acquisitionRepository;
         this.indicatorsRepository = indicatorsRepository;
@@ -73,9 +76,10 @@ public class AnalysisOrchestrator {
         this.changeDetectionClient = changeDetectionClient;
         this.declineRiskClient = declineRiskClient;
         this.remoteCalls = remoteCalls;
+        this.messagingProperties = messagingProperties;
     }
 
-    @Async("analysisExecutor")
+    /** Exécution synchrone : appelée par le consommateur RabbitMQ ou par l'exécuteur local. */
     public void run(UUID jobId, Map<String, Object> parcelGeometry) {
         AnalysisJob job = jobRepository.findById(jobId).orElseThrow();
         job.setStatus(AnalysisStatus.RUNNING);
@@ -181,10 +185,17 @@ public class AnalysisOrchestrator {
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 
-    /** Un job resté PENDING ou RUNNING au redémarrage du service ne sera jamais terminé : on le marque en échec. */
+    /**
+     * Au démarrage, un job RUNNING commencé avant le redémarrage ne sera jamais terminé : on le marque en échec.
+     * Un job PENDING attend encore son message dans RabbitMQ ; sans broker, il est perdu et passe aussi en échec.
+     */
     @EventListener(ApplicationReadyEvent.class)
     public void failInterruptedJobs() {
-        List<AnalysisJob> interrupted = jobRepository.findByStatusIn(AnalysisJobService.ACTIVE);
+        List<AnalysisJob> interrupted = jobRepository.findByStatusIn(AnalysisJobService.ACTIVE).stream()
+                .filter(job -> job.getStatus() == AnalysisStatus.RUNNING
+                        ? job.getStartedAt() == null || job.getStartedAt().isBefore(startedAt)
+                        : !messagingProperties.isEnabled())
+                .toList();
         for (AnalysisJob job : interrupted) {
             job.setStatus(AnalysisStatus.FAILED);
             job.setFailureCode("INTERRUPTED");

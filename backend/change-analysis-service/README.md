@@ -60,7 +60,8 @@ est gardé (traçabilité) mais n'est pas classé par decline-risk-service.
 
 ## Orchestration (AnalysisOrchestrator)
 
-Exécutée hors du thread HTTP (`@Async`, pool `analysisExecutor`, 2 analyses en parallèle par défaut).
+Exécutée hors du thread HTTP, déclenchée par RabbitMQ (voir « Communication asynchrone »), 2 analyses en parallèle
+par défaut (`olivesmart.analysis.concurrent-jobs`).
 
 | Étape | Appel | Échec possible (`failureCode`) |
 |---|---|---|
@@ -78,6 +79,43 @@ Exécutée hors du thread HTTP (`@Async`, pool `analysisExecutor`, 2 analyses en
   identifiant d'une analyse à l'autre.
 - Seuls les snapshots des acquisitions du job sont envoyés au Change Detection Worker.
 - Au redémarrage du service, un job resté `PENDING` ou `RUNNING` passe en `FAILED` (`INTERRUPTED`).
+
+## Communication asynchrone (RabbitMQ)
+
+Le rapport choisit RabbitMQ pour les traitements longs (section 2.3.4) et propose l'événement `AnalysisRequested`
+(tableau 27 : producteur Change Analysis, consommateur l'orchestrateur d'analyse).
+
+1. `POST /api/tree-changes/jobs` enregistre le job `PENDING` et publie `AnalysisRequested` sur l'exchange topic
+   `olivesmart.events` (clé de routage = type d'événement), puis répond 202.
+2. `AnalysisRequestedListener` consomme la file durable `change-analysis.analysis-requested`, relit la géométrie de
+   la parcelle dans user-service et exécute l'analyse. Le message est acquitté à la fin : la file garde les demandes
+   si le service est occupé ou redémarre.
+
+Enveloppe commune (rapport, section 4.3.4) :
+
+```json
+{
+  "eventId": "uuid",
+  "eventType": "AnalysisRequested",
+  "occurredAt": "2026-12-25T18:49:20Z",
+  "producer": "change-analysis-service",
+  "correlationId": "<jobId>",
+  "payload": {"jobId": "uuid", "parcelId": "uuid", "dateFrom": "2019-01-01", "dateTo": "2021-12-31"}
+}
+```
+
+Fiabilité (rapport, section 2.3.5) :
+
+| Cas | Comportement |
+|---|---|
+| message rejoué pour un job qui n'est plus `PENDING` | ignoré : pas de double traitement |
+| message illisible ou incomplet | rejeté vers `change-analysis.analysis-requested.dlq` (exchange `olivesmart.events.dlx`) |
+| RabbitMQ indisponible à la création | job `FAILED` (`MESSAGE_BROKER_UNAVAILABLE`), réponse 503 |
+| redémarrage du service | un job `RUNNING` commencé avant passe en `FAILED` (`INTERRUPTED`) ; un job `PENDING` attend son message |
+| suivi d'un traitement | `correlationId` = `jobId`, repris par decline-risk-service dans `RiskAssessmentCompleted` |
+
+Sans broker (`MESSAGING_ENABLED=false`, utilisé par les tests), l'analyse part sur un exécuteur local : même cycle
+de vie du job.
 
 ## Sources d'images
 
@@ -119,7 +157,9 @@ Tant que user-service et tree-tracking-service ne sont pas livrés, le profil `s
 
 ## Lancer
 
-Prérequis : JDK 25 (`api-contract` est compilé pour Java 25), MySQL, Eureka, `python-workers` démarré.
+Prérequis : JDK 25 (`api-contract` est compilé pour Java 25), MySQL, RabbitMQ, Eureka, `python-workers` démarré.
+MySQL et RabbitMQ : `docker compose -f ifra/docker-compose.yaml --env-file .env up -d` (console RabbitMQ sur
+http://localhost:15672).
 
 ```bash
 cd backend
@@ -136,6 +176,9 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
 | `WORKERS_URL` | `http://localhost:8000` |
 | `IMAGERY_PROVIDER` | `local-archive` |
+| `MESSAGING_ENABLED` | `true` (`false` : exécuteur local, sans RabbitMQ) |
+| `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
+| `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `olivesmart` / `olivesmart` (comme `.env.example`) |
 
 Timeouts de lecture : 30 min pour le traitement d'image, 10 min pour la détection de changement.
 
@@ -148,7 +191,14 @@ mvn test
 - `AnalysisJobApiTest` (H2, dépendances simulées) : analyse complète puis résultats, filtrage des snapshots, code
   d'erreur du worker repris dans `failureCode`, une seule image (COMPLETED sans indicateur), résultats demandés trop tôt, période invalide, parcelle inconnue, job inconnu,
   fin de traitement refusée sur un job terminé.
+- `AnalysisRequestedMessagingTest` : enveloppe de l'événement, broker indisponible (503), job exécuté, message rejoué
+  ignoré, parcelle illisible, message illisible vers la file des messages non traités.
 - `StubTreeTrackingClientTest`, `StubProfileTest` : profil de développement.
+
+Essai avec RabbitMQ 4.4 (conteneur de `ifra/docker-compose.yaml`) : création du job (202), `AnalysisRequested`
+consommé, job `COMPLETED` avec le même résultat que ci-dessous, puis `RiskAssessmentCompleted` publié par
+decline-risk-service avec le même `correlationId` (11 candidats). Message illisible -> `.dlq` ; message rejoué ->
+ignoré ; RabbitMQ arrêté -> 503 `MESSAGE_BROKER_UNAVAILABLE`.
 
 Essai de bout en bout (workers + decline-risk-service + ce service, profil `stub`, bloc OQDS 2838_18045 de 250 m,
 images 2019 et 2021) : job `COMPLETED`, 339 arbres comparés, 245 évalués, 11 à inspecter ; 94 indicateurs
@@ -163,7 +213,8 @@ field-inspection-service :
 
 ```
 controllers/   AnalysisJobController (endpoints du tableau 30)
-services/      AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution asynchrone)
+services/      AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution),
+               AnalysisLauncher (RabbitMQ ou exécuteur local)
 repositories/  repositories JPA
 entities/      AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators
 domains/       AnalysisStatus
@@ -173,7 +224,8 @@ exceptions/    exceptions métier, GlobalExceptionHandler (exceptions -> ApiResp
 integrations/  ParcelClient, TreeTrackingClient, DeclineRiskClient (Feign + Eureka),
                ImageProcessingClient, ChangeDetectionClient (Feign, URL des workers),
                ImageryProviderClient (archive locale, Copernicus), RemoteCalls, dto/, stub/
-config/        exécuteur asynchrone, propriétés
+               messaging/ : EventPublisher, RabbitAnalysisLauncher, AnalysisRequestedListener, IntegrationEvent
+config/        RabbitMQ (exchange, files), exécuteur local, propriétés
 ```
 
 Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans

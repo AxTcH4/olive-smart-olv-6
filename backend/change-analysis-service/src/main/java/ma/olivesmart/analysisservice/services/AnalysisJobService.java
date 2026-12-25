@@ -26,6 +26,7 @@ import java.time.LocalDate;
 import java.util.EnumSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.UUID;
 
 /** Création et consultation des jobs d'analyse (UC-03). L'exécution est dans AnalysisOrchestrator. */
@@ -72,6 +73,27 @@ public class AnalysisJobService {
     @Transactional(readOnly = true)
     public AnalysisJob get(UUID jobId) {
         return find(jobId);
+    }
+
+    @Transactional(readOnly = true)
+    public Optional<AnalysisJob> findOptional(UUID jobId) {
+        return jobRepository.findById(jobId);
+    }
+
+    /** Géométrie de la parcelle, relue dans user-service au moment de l'exécution. */
+    public Map<String, Object> parcelGeometry(UUID parcelId) {
+        return fetchParcel(parcelId).geometry();
+    }
+
+    /** Termine un job en échec avant son exécution (broker ou parcelle indisponible). */
+    @Transactional
+    public void fail(UUID jobId, String failureCode, String message) {
+        jobRepository.findById(jobId).ifPresent(job -> {
+            job.setStatus(AnalysisStatus.FAILED);
+            job.setFailureCode(failureCode);
+            job.setStatusMessage(message);
+            job.setCompletedAt(Instant.now());
+        });
     }
 
     @Transactional(readOnly = true)

@@ -12,6 +12,17 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:olivesmart}
+    password: ${RABBITMQ_PASSWORD:olivesmart}
+    listener:
+      simple:
+        # une analyse à la fois par consommateur ; message acquitté à la fin du traitement
+        prefetch: 1
+        # un message en erreur part dans la file .dlq au lieu d'être rejoué sans fin
+        default-requeue-rejected: false
   cloud:
     openfeign:
       client:
@@ -41,8 +52,17 @@ management:
     web:
       exposure:
         include: health,info
+  health:
+    rabbit:
+      enabled: ${MESSAGING_ENABLED:true}
 
 olivesmart:
+  messaging:
+    # true : la demande d'analyse passe par RabbitMQ (AnalysisRequested) ; false : exécuteur local, sans broker
+    enabled: ${MESSAGING_ENABLED:true}
+    exchange: olivesmart.events
+    dead-letter-exchange: olivesmart.events.dlx
+    analysis-requested-queue: change-analysis.analysis-requested
   workers:
     # Image Processing et Change Detection : une seule application FastAPI (python-workers)
     url: ${WORKERS_URL:http://localhost:8000}

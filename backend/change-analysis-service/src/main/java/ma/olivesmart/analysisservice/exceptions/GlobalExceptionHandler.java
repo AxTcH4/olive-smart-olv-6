@@ -33,7 +33,7 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.CONFLICT, e);
     }
 
-    @ExceptionHandler(UserServiceUnavailableException.class)
+    @ExceptionHandler({UserServiceUnavailableException.class, MessageBrokerUnavailableException.class})
     public ResponseEntity<ApiResponse<Void>> unavailable(AnalysisException e) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, e);
     }

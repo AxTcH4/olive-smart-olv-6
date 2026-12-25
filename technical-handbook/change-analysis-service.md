@@ -8,6 +8,8 @@ risque, puis met les indicateurs à disposition.
 ## 2. Fundamental Concepts
 - **Job asynchrone** : le traitement dure plusieurs minutes ; la requête HTTP rend la main tout de suite (202) avec un
   `jobId`, et le client interroge le statut (polling).
+- **Événement et broker** : la demande d'analyse est publiée dans RabbitMQ (`AnalysisRequested`) ; l'orchestrateur la
+  consomme quand il a de la place. La file garde les demandes même si le service est occupé ou redémarre.
 - **Cycle de vie** : `PENDING -> RUNNING -> COMPLETED` ou `FAILED` avec un `failureCode` stable.
 - **Orchestration** : un composant (AnalysisOrchestrator) appelle les autres services dans l'ordre et arrête le job au
   premier échec.
@@ -17,7 +19,8 @@ risque, puis met les indicateurs à disposition.
 | Technologie | Pourquoi |
 |---|---|
 | Spring Boot 4.2, Spring Data JPA, MySQL | Service métier et persistance des jobs |
-| `@Async` + ThreadPoolTaskExecutor | Exécution hors du thread HTTP, nombre d'analyses simultanées limité |
+| RabbitMQ (Spring AMQP) | `AnalysisRequested` : file durable, consommateurs limités, file des messages non traités |
+| ThreadPoolTaskExecutor | Mode sans broker (tests) : exécution hors du thread HTTP |
 | OpenFeign + Eureka | Appels vers user-service, tree-tracking-service, decline-risk-service |
 | Feign avec URL configurée | Appels vers les workers Python (hors Eureka) |
 | RestClient | Catalogue STAC Copernicus |
@@ -36,8 +39,8 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 
 ## 5. Workflow
 1. `POST /api/tree-changes/jobs` : contrôle de la période, lecture de la parcelle (géométrie) dans user-service,
-   création du job `PENDING`, réponse 202.
-2. L'orchestrateur passe le job en `RUNNING`.
+   création du job `PENDING`, publication de `AnalysisRequested` dans RabbitMQ, réponse 202.
+2. Le consommateur de la file relit la géométrie de la parcelle et l'orchestrateur passe le job en `RUNNING`.
 3. Recherche des acquisitions de la période (archive locale ou Copernicus).
 4. Image Processing Worker : observations par acquisition.
 5. tree-tracking-service : envoi des lots d'observations, lecture des snapshots de la parcelle.
@@ -60,17 +63,22 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - Les erreurs des services appelés sont reprises dans `failureCode` (`RemoteCalls`).
 - L'identifiant d'acquisition est dérivé de la source, de la référence et de la date : la même image garde le même
   identifiant d'une analyse à l'autre.
-- Au redémarrage, un job resté `RUNNING` passe en `FAILED` (`INTERRUPTED`).
+- Au redémarrage, un job resté `RUNNING` passe en `FAILED` (`INTERRUPTED`) ; un job `PENDING` attend son message.
+- Enveloppe d'événement du rapport (section 4.3.4), `correlationId` = `jobId` ; message rejoué ignoré si le job n'est
+  plus `PENDING` ; message illisible envoyé dans la file `.dlq` ; RabbitMQ indisponible -> 503 `MESSAGE_BROKER_UNAVAILABLE`.
 - Profil `stub` : remplace user-service et tree-tracking-service tant qu'ils ne sont pas livrés.
 
 ## 8. Technical Decisions
-- **`@Async` plutôt que RabbitMQ** : le rapport rend le broker optionnel ; l'exécuteur suffit pour un service.
+- **RabbitMQ pour lancer l'analyse** : le rapport le choisit pour les traitements longs (section 2.3.4). La file
+  limite les analyses simultanées et ne perd pas une demande si le service est occupé ; message acquitté en fin de
+  traitement (délai d'acquittement de RabbitMQ porté à 2 h dans `ifra/docker-compose.yaml`).
+- **Géométrie relue dans user-service** : l'événement ne transporte que les données minimales du tableau 27.
 - **Change Analysis transmet les observations à Tree Tracking** (figure 15 et tableau 34 du rapport), le worker ne
   connaît pas Tree Tracking.
 - **Archive locale très haute résolution pour la démo** : Sentinel-2 est trop grossier pour les couronnes.
 
 ## 9. Limitations
-- Un job interrompu par un redémarrage n'est pas repris automatiquement.
+- Un job interrompu en cours d'exécution n'est pas repris automatiquement (il passe en `FAILED`).
 - Les endpoints parcelles de user-service ne sont pas encore spécifiés (`GET /api/parcels/{id}` à confirmer).
 - Le profil `stub` fait un suivi d'arbres minimal (plus proche voisin), pas l'algorithme de tree-tracking-service.
 
@@ -79,3 +87,6 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 - *Que se passe-t-il si le worker plante ?* Le job passe en `FAILED` avec le code renvoyé ; il ne reste jamais bloqué.
 - *Comment éviter deux analyses identiques en parallèle ?* 409 `JOB_ALREADY_RUNNING` pour la même parcelle et période.
 - *Pourquoi les workers ne sont pas dans Eureka ?* Ce sont des composants Python techniques ; leur URL est configurée.
+- *Pourquoi RabbitMQ et pas seulement `@Async` ?* La demande survit à un redémarrage, le nombre d'analyses simultanées
+  est réglé par les consommateurs, et d'autres services peuvent écouter les événements.
+- *Et si le même message arrive deux fois ?* Le job n'est plus `PENDING`, le message est ignoré.

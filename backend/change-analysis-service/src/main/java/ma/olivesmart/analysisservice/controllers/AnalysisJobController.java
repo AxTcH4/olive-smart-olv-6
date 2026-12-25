@@ -2,7 +2,7 @@ package ma.olivesmart.analysisservice.controllers;
 
 import jakarta.validation.Valid;
 import ma.olivesmart.analysisservice.services.AnalysisJobService;
-import ma.olivesmart.analysisservice.services.AnalysisOrchestrator;
+import ma.olivesmart.analysisservice.services.AnalysisLauncher;
 import ma.olivesmart.analysisservice.domains.AnalysisStatus;
 import ma.olivesmart.analysisservice.dtos.AnalysisJobResponse;
 import ma.olivesmart.analysisservice.dtos.ChangeIndicatorsDTO;
@@ -23,12 +23,12 @@ import java.util.UUID;
 public class AnalysisJobController {
 
     private final AnalysisJobService jobService;
-    private final AnalysisOrchestrator orchestrator;
+    private final AnalysisLauncher launcher;
     private final AnalysisMapper mapper;
 
-    public AnalysisJobController(AnalysisJobService jobService, AnalysisOrchestrator orchestrator, AnalysisMapper mapper) {
+    public AnalysisJobController(AnalysisJobService jobService, AnalysisLauncher launcher, AnalysisMapper mapper) {
         this.jobService = jobService;
-        this.orchestrator = orchestrator;
+        this.launcher = launcher;
         this.mapper = mapper;
     }
 
@@ -38,7 +38,7 @@ public class AnalysisJobController {
             @Valid @RequestBody CreateAnalysisJobRequest request,
             @RequestHeader(value = "X-User-Id", required = false) UUID userId) {
         AnalysisJobService.CreatedJob created = jobService.create(request.parcelId(), request.dateFrom(), request.dateTo(), userId);
-        orchestrator.run(created.job().getId(), created.parcelGeometry());
+        launcher.launch(created.job(), created.parcelGeometry());
         return ResponseEntity.status(HttpStatus.ACCEPTED)
                 .location(URI.create("/api/tree-changes/jobs/" + created.job().getId()))
                 .body(ApiResponse.success("Analyse créée", mapper.toResponse(created.job())));
