@@ -1,6 +1,7 @@
 package ma.olivesmart.decline_risk_service.services;
 
 import ma.olivesmart.decline_risk_service.domains.RiskAssessmentCommand;
+import ma.olivesmart.decline_risk_service.domains.RiskAssessmentCompleted;
 import ma.olivesmart.decline_risk_service.domains.RiskEvaluation;
 import feign.FeignException;
 import ma.olivesmart.decline_risk_service.domains.ChangeIndicators;
@@ -16,6 +17,7 @@ import ma.olivesmart.decline_risk_service.integrations.TreeDTO;
 import ma.olivesmart.decline_risk_service.integrations.TreeTrackingClient;
 import ma.olivesmart.decline_risk_service.repositories.RiskAnalysisRepository;
 import ma.olivesmart.decline_risk_service.repositories.RiskChronologyRepository;
+import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;
@@ -36,15 +38,18 @@ public class RiskAssessmentService {
     private final RiskChronologyRepository riskChronologyRepository;
     private final RiskRuleEngine riskRuleEngine;
     private final TreeTrackingClient treeTrackingClient;
+    private final ApplicationEventPublisher eventPublisher;
 
     public RiskAssessmentService(RiskAnalysisRepository riskAnalysisRepository,
                                  RiskChronologyRepository riskChronologyRepository,
                                  RiskRuleEngine riskRuleEngine,
-                                 TreeTrackingClient treeTrackingClient) {
+                                 TreeTrackingClient treeTrackingClient,
+                                 ApplicationEventPublisher eventPublisher) {
         this.riskAnalysisRepository = riskAnalysisRepository;
         this.riskChronologyRepository = riskChronologyRepository;
         this.riskRuleEngine = riskRuleEngine;
         this.treeTrackingClient = treeTrackingClient;
+        this.eventPublisher = eventPublisher;
     }
 
     @Transactional
@@ -100,7 +105,12 @@ public class RiskAssessmentService {
 
             evaluated.add(riskAnalysisRepository.save(analysis));
         }
-        return new RiskEvaluation(command.analysisJobId(), evaluated, skipped);
+        RiskEvaluation evaluation = new RiskEvaluation(command.analysisJobId(), evaluated, skipped);
+        if (!evaluated.isEmpty()) {
+            // publié vers RabbitMQ après le commit (RiskEventPublisher)
+            eventPublisher.publishEvent(new RiskAssessmentCompleted(command.parcelId(), evaluation));
+        }
+        return evaluation;
     }
 
     @Transactional(readOnly = true)

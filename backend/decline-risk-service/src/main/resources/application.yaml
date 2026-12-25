@@ -12,6 +12,11 @@ spring:
     hibernate:
       ddl-auto: update
     open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:olivesmart}
+    password: ${RABBITMQ_PASSWORD:olivesmart}
   cloud:
     openfeign:
       client:
@@ -32,10 +37,17 @@ management:
     web:
       exposure:
         include: health,info
+  health:
+    rabbit:
+      enabled: ${MESSAGING_ENABLED:true}
 
 # Paramètres du RiskRuleEngine. Valeurs initiales issues de la calibration du Siamese v2 (Validation OQDS),
 # à recalibrer avec les inspections terrain. Changer rules-version à chaque modification.
 olivesmart:
+  messaging:
+    # true : RiskAssessmentCompleted est publié sur RabbitMQ après chaque évaluation
+    enabled: ${MESSAGING_ENABLED:true}
+    exchange: olivesmart.events
   risk:
     rules-version: v1
     weights:

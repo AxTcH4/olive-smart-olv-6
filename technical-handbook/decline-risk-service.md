@@ -18,6 +18,7 @@ garder l'historique des évaluations et fournir la liste priorisée des arbres �
 | Spring Boot 4.2, Spring Data JPA, MySQL | Service métier et historique |
 | `@ConfigurationProperties` | Seuils, poids, persistance et saison configurables sans recompiler |
 | OpenFeign + Eureka | Lecture des arbres dans tree-tracking-service |
+| RabbitMQ (Spring AMQP) | Publication de `RiskAssessmentCompleted` pour field-inspection-service |
 
 ## 4. Architecture
 ```
@@ -39,7 +40,9 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 4. `RiskRuleEngine` : score = moyenne pondérée des signaux de perte × coefficient saisonnier, puis classement par seuils
    et règle de persistance.
 5. Mise à jour du risque courant de l'arbre et ajout d'une entrée de chronologie.
-6. field-inspection-service lit `GET /internal/inspection-candidates` (INSPECTION_REQUIRED d'abord, puis par score).
+6. Après le commit, publication de `RiskAssessmentCompleted` (RabbitMQ) avec les arbres candidats et leur
+   `riskAnalysisId`.
+7. field-inspection-service lit `GET /internal/inspection-candidates` (INSPECTION_REQUIRED d'abord, puis par score).
 
 ## 6. Inputs and Outputs
 | Endpoint | Entrée | Sortie |
@@ -58,6 +61,8 @@ Même organisation que field-inspection-service, d'après la section 6.1 du rapp
 ## 8. Technical Decisions
 - **Valeurs tirées de l'étude du modèle** plutôt qu'inventées : le rapport demande des seuils configurables sans en fixer.
 - **Un risque courant par arbre + une chronologie** : lecture rapide de l'état actuel, historique complet conservé.
+- **Événement publié après le commit** : un consommateur ne reçoit jamais une évaluation annulée ; si RabbitMQ ne
+  répond pas, l'évaluation reste valide et l'endpoint des candidats sert de solution de repli.
 - **Indicateurs non fiables ignorés** : on ne donne pas de statut quand le modèle lui-même signale que l'image est inutilisable.
 
 ## 9. Limitations

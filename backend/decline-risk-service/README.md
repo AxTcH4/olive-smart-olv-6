@@ -93,9 +93,25 @@ Tout est dans `application.yaml`, sous `olivesmart.risk`. `rules-version` doit �
 - Profil Spring **`stub`** : remplace tree-tracking-service par `StubTreeTrackingClient` (arbres connus, sans
   position) tant que ce service n'est pas livré. À n'utiliser qu'en développement.
 
+- Publie **`RiskAssessmentCompleted`** sur RabbitMQ (rapport, tableau 27 : producteur Decline Risk, consommateur
+  Field Inspection) une fois l'évaluation enregistrée. Exchange `olivesmart.events`, clé de routage
+  `RiskAssessmentCompleted`, enveloppe commune du rapport (section 4.3.4), `correlationId` = `analysisJobId` :
+
+  ```json
+  {"eventId": "uuid", "eventType": "RiskAssessmentCompleted", "occurredAt": "...", "producer": "decline-risk-service",
+   "correlationId": "<analysisJobId>",
+   "payload": {"analysisJobId": "uuid", "parcelId": "uuid", "evaluatedCount": 245,
+               "inspectionCandidates": [{"treeId": "uuid", "riskAnalysisId": "uuid", "declineScore": 0.95,
+                                         "status": "INSPECTION_REQUIRED"}]}}
+  ```
+
+  Field Inspection crée sa propre file et la lie à cette clé. Si RabbitMQ ne répond pas, l'évaluation reste
+  enregistrée et les candidats restent lisibles par `GET /internal/inspection-candidates`.
+
 ## Lancer
 
-Prérequis : JDK 25 (le module `api-contract` est compilé pour Java 25), MySQL, Eureka.
+Prérequis : JDK 25 (le module `api-contract` est compilé pour Java 25), MySQL, RabbitMQ, Eureka
+(`docker compose -f ifra/docker-compose.yaml --env-file .env up -d` pour MySQL et RabbitMQ).
 
 ```bash
 cd backend
@@ -110,6 +126,9 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | `DECLINE_RISK_DB_URL` | `jdbc:mysql://localhost:3306/decline_risk_db?createDatabaseIfNotExist=true&serverTimezone=UTC` |
 | `DB_USERNAME` / `DB_PASSWORD` | `root` / `MYSQL_ROOT_PASSWORD` (`root` par défaut, comme `ifra/docker-compose.yaml`) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
+| `MESSAGING_ENABLED` | `true` (`false` : pas de publication, utilisé par les tests) |
+| `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
+| `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `olivesmart` / `olivesmart` (comme `.env.example`) |
 
 ## Tests
 
@@ -120,6 +139,8 @@ mvn test
 - `RiskRuleEngineTest` : score, poids, coefficient saisonnier, seuils, persistance, alerte forte.
 - `RiskAssessmentApiTest` (H2, tree-tracking-service simulé) : évaluation puis consultation, ordre des candidats,
   historique, idempotence, indicateurs invalides, arbre inconnu, arbre d'une autre parcelle, arbre en double.
+- `RiskEventPublisherTest` : enveloppe de `RiskAssessmentCompleted`, candidats avec `riskAnalysisId`, broker
+  indisponible sans échec de l'évaluation.
 
 ## Structure
 
@@ -137,7 +158,8 @@ dtos/          contrats JSON du rapport (section 5.3)
 mappers/       RiskMapper (DTO <-> objets métier)
 exceptions/    exceptions métier, GlobalExceptionHandler (exceptions -> ApiResponse)
 integrations/  TreeTrackingClient (Feign), stub/
-config/        RiskRuleProperties (seuils et poids)
+               messaging/ : RiskEventPublisher, IntegrationEvent, RiskAssessmentCompletedPayload
+config/        RiskRuleProperties (seuils et poids), RabbitConfig, MessagingProperties
 ```
 
 Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
