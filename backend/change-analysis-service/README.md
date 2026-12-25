@@ -1,0 +1,174 @@
+# change-analysis-service
+
+Microservice **Change Analysis** d'OliveSmart (rapport sprint 2, figures 10, 15, 16 et 19 ; tableaux 24 et 30).
+
+Il reçoit une demande d'analyse (une parcelle, une période), crée un **AnalysisJob** et pilote les étapes longues en
+arrière-plan : recherche des images, détection des couronnes, suivi des arbres, calcul des indicateurs de changement,
+évaluation du risque. Le client suit l'avancement par polling.
+
+```
+PENDING ──> RUNNING ──> COMPLETED
+                  └───> FAILED (failureCode)
+```
+
+## Endpoints (rapport, tableau 30)
+
+| Méthode | Endpoint | Réponse | Erreurs |
+|---|---|---|---|
+| `POST` | `/api/tree-changes/jobs` | **202** + `AnalysisJobResponse`, en-tête `Location` | 400, 404, 409, 503 |
+| `GET` | `/api/tree-changes/jobs/{jobId}` | 200 : statut du job | 404 |
+| `GET` | `/api/tree-changes/jobs/{jobId}/results` | 200 : `ChangeIndicatorsDTO[]`, par `changeScore` décroissant | 404, 409 |
+| `GET` | `/api/tree-changes/jobs?parcelId=&status=` | 200 : jobs, les plus récents d'abord | 400 |
+| `POST` | `/internal/tree-changes/jobs/{jobId}/complete` | 200 : fin de traitement signalée par un composant interne | 400, 404, 409 |
+
+Toutes les réponses utilisent `ApiResponse` du module `api-contract`.
+
+### Créer une analyse
+
+```json
+POST /api/tree-changes/jobs
+{ "parcelId": "uuid", "dateFrom": "2019-01-01", "dateTo": "2021-12-31" }
+```
+
+Réponse (`AnalysisJobResponse`, section 5.3, complétée par le suivi) :
+
+```json
+{ "jobId": "uuid", "parcelId": "uuid", "dateFrom": "2019-01-01", "dateTo": "2021-12-31", "status": "PENDING",
+  "createdAt": "...", "startedAt": null, "completedAt": null, "failureCode": null, "statusMessage": null,
+  "modelVersion": null }
+```
+
+L'utilisateur est lu dans l'en-tête `X-User-Id` (posé par la Gateway après authentification) et gardé dans `createdBy`.
+
+### Résultats
+
+`ChangeIndicatorsDTO` : `{jobId, treeId, crownAreaVariation, vegetationVariation, changeScore, computedAt,
+qualityStatus, reliable}`. `qualityStatus` et `reliable` viennent des garde-fous du modèle : un indicateur non fiable
+est gardé (traçabilité) mais n'est pas classé par decline-risk-service.
+
+### Codes d'erreur
+
+| HTTP | Code | Cas |
+|---|---|---|
+| 400 | `INVALID_PERIOD` | `dateFrom` après `dateTo` |
+| 400 | `VALIDATION_ERROR`, `INVALID_REQUEST` | Champ manquant ou illisible |
+| 404 | `PARCEL_NOT_FOUND`, `JOB_NOT_FOUND` | Parcelle ou job inconnu |
+| 409 | `JOB_ALREADY_RUNNING` | Une analyse de la même parcelle et de la même période est en cours |
+| 409 | `JOB_NOT_COMPLETED`, `JOB_ALREADY_FINISHED` | Résultats demandés trop tôt ; job déjà terminé |
+| 422 | `PARCEL_WITHOUT_GEOMETRY` | La parcelle n'a pas de géométrie |
+| 503 | `USER_SERVICE_UNAVAILABLE` | user-service injoignable |
+
+## Orchestration (AnalysisOrchestrator)
+
+Exécutée hors du thread HTTP (`@Async`, pool `analysisExecutor`, 2 analyses en parallèle par défaut).
+
+| Étape | Appel | Échec possible (`failureCode`) |
+|---|---|---|
+| 1. Images de la période | `ImageryProviderClient` | `NO_ACQUISITION`, `INSUFFICIENT_ACQUISITIONS` (il faut 2 dates), `COPERNICUS_UNAVAILABLE` |
+| 2. Couronnes | Image Processing Worker `POST /processing/jobs/{jobId}` | code du worker, par exemple `INCOMPATIBLE_RESOLUTION`, `IMAGE_NOT_FOUND` |
+| 3. Suivi des arbres | tree-tracking-service `POST /internal/acquisitions/{acquisitionId}/observations`, puis `GET /internal/parcels/{parcelId}/snapshots` | code renvoyé, `TREE_TRACKING_UNAVAILABLE`, `NO_TRACKED_TREE` |
+| 4. Indicateurs | Change Detection Worker `POST /change-detection/jobs` | code du worker, par exemple `MODEL_UNAVAILABLE` |
+| 5. Risque | decline-risk-service `POST /internal/risk-assessments` | code renvoyé, `DECLINE_RISK_UNAVAILABLE` |
+
+- Les lots d'observations sont transmis à tree-tracking-service **par ce service** (figure 15 et tableau 34),
+  dans l'ordre chronologique des acquisitions.
+- L'identifiant d'une acquisition est dérivé de sa source, de sa référence et de sa date : la même image garde le même
+  identifiant d'une analyse à l'autre.
+- Seuls les snapshots des acquisitions du job sont envoyés au Change Detection Worker.
+- Au redémarrage du service, un job resté `PENDING` ou `RUNNING` passe en `FAILED` (`INTERRUPTED`).
+
+## Sources d'images
+
+`olivesmart.imagery.provider` :
+
+| Valeur | Source | Remarque |
+|---|---|---|
+| `local-archive` (défaut) | Liste d'images très haute résolution (`olivesmart.imagery.local-archive`) | Démo : orthophotos OQDS WorldView-2 à 0,5 m. Les chemins doivent être autorisés côté worker (`OLIVESMART_IMAGE_ROOTS`) |
+| `copernicus` | Catalogue STAC public Copernicus Data Space, Sentinel-2 L2A, filtre nuages ≤ 20 % | À 10 m par pixel, une couronne d'olivier (3 à 6 m) n'est pas visible : le worker refuse ces images avec `INCOMPATIBLE_RESOLUTION`. Le job passe en `FAILED` avec ce code, au lieu de produire de faux résultats |
+
+```yaml
+olivesmart:
+  imagery:
+    provider: local-archive
+    local-archive:
+      - reference: oqds-wv2-2019
+        date: 2019-06-15
+        path: C:/data/oqds/raster_data/2019_WV2_RGB.tif
+      - reference: oqds-wv2-2021
+        date: 2021-06-15
+        path: C:/data/oqds/raster_data/2021_WV2_RGB.tif
+```
+
+## Modèle de données (rapport, tableau 24)
+
+| Table | Contenu |
+|---|---|
+| `analysis_jobs` | `AnalysisJob` : parcelle, période, statut, dates, `failureCode`, plus `statusMessage` et `modelVersion` (reproductibilité) |
+| `analysis_acquisitions` | `AnalysisAcquisitionReference` : acquisitions utilisées par chaque job |
+| `change_indicators` | `ChangeIndicators` : un enregistrement par (job, arbre) |
+
+## Profil `stub` (développement)
+
+Tant que user-service et tree-tracking-service ne sont pas livrés, le profil `stub` les remplace :
+
+- `StubParcelClient` : toute parcelle a la géométrie `olivesmart.stub.parcel-geometry` (voir `application-stub.yaml`) ;
+- `StubTreeTrackingClient` : suivi en mémoire, pour une seule parcelle. Une observation est rattachée à l'arbre le plus
+  proche à moins de 2,5 m, sinon elle crée un arbre. Ce n'est pas l'algorithme de tree-tracking-service.
+
+## Lancer
+
+Prérequis : JDK 25 (`api-contract` est compilé pour Java 25), MySQL, Eureka, `python-workers` démarré.
+
+```bash
+cd backend
+mvn -N install && mvn install -f api-contract/pom.xml     # une fois
+cd change-analysis-service
+mvn spring-boot:run                                        # ou -Dspring-boot.run.profiles=stub
+```
+
+| Variable | Défaut |
+|---|---|
+| `CHANGE_ANALYSIS_PORT` | `8082` |
+| `CHANGE_ANALYSIS_DB_URL` | `jdbc:mysql://localhost:3306/olivesmart_change_analysis?createDatabaseIfNotExist=true&serverTimezone=UTC` |
+| `DB_USERNAME` / `DB_PASSWORD` | `root` / vide |
+| `EUREKA_URL` | `http://localhost:8761/eureka/` |
+| `WORKERS_URL` | `http://localhost:8000` |
+| `IMAGERY_PROVIDER` | `local-archive` |
+
+Timeouts de lecture : 30 min pour le traitement d'image, 10 min pour la détection de changement.
+
+## Tests
+
+```bash
+mvn test
+```
+
+- `AnalysisJobApiTest` (H2, dépendances simulées) : analyse complète puis résultats, filtrage des snapshots, code
+  d'erreur du worker repris dans `failureCode`, une seule image, période invalide, parcelle inconnue, job inconnu,
+  fin de traitement refusée sur un job terminé.
+- `StubTreeTrackingClientTest`, `StubProfileTest` : profil de développement.
+
+Essai de bout en bout (workers + decline-risk-service + ce service, profil `stub`, bloc OQDS 2838_18045 de 250 m,
+images 2019 et 2021) : job `COMPLETED`, 339 arbres comparés, 245 évalués, 11 à inspecter ; 94 indicateurs
+`IMAGE_UNUSABLE` non classés. Sur le bloc 2841_18043 (26 % d'arbres morts), le garde-fou G4 suspend le lot
+(`BATCH_SUSPENDED`) : le taux d'alerte sort de la plage calibrée et aucun risque n'est attribué.
+
+## Structure
+
+Organisation en couches, comme le demandent les conventions de l'équipe (`9rawni BALIIZ.md`, section 3) :
+
+```
+presentation/    HTTP : AnalysisJobController, GlobalExceptionHandler (exceptions -> ApiResponse),
+                 dto/ (contrats JSON), mapper/AnalysisMapper (domaine -> DTO)
+application/     cas d'utilisation : AnalysisJobService (création, consultation),
+                 AnalysisOrchestrator (exécution asynchrone)
+domain/          entités AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators, AnalysisStatus,
+                 exception/ (InvalidParcelException, AnalysisJobNotFoundException...)
+infrastructure/  persistence/ (repositories JPA), config/ (exécuteur asynchrone, propriétés),
+                 client/ : ParcelClient, TreeTrackingClient, DeclineRiskClient (Feign + Eureka),
+                 ImageProcessingClient, ChangeDetectionClient (Feign, URL des workers),
+                 ImageryProviderClient (archive locale, Copernicus), RemoteCalls, dto/, stub/
+```
+
+Le domaine et l'application ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
+`GlobalExceptionHandler`, et le contrôleur convertit les objets du domaine en DTO.

@@ -1,0 +1,196 @@
+package ma.olivesmart.analysisservice.application;
+
+import ma.olivesmart.analysisservice.domain.AnalysisAcquisitionReference;
+import ma.olivesmart.analysisservice.domain.AnalysisJob;
+import ma.olivesmart.analysisservice.domain.AnalysisStatus;
+import ma.olivesmart.analysisservice.domain.ChangeIndicators;
+import ma.olivesmart.analysisservice.domain.exception.AnalysisFailureException;
+import ma.olivesmart.analysisservice.infrastructure.client.ChangeDetectionClient;
+import ma.olivesmart.analysisservice.infrastructure.client.DeclineRiskClient;
+import ma.olivesmart.analysisservice.infrastructure.client.ImageProcessingClient;
+import ma.olivesmart.analysisservice.infrastructure.client.ImageryProviderClient;
+import ma.olivesmart.analysisservice.infrastructure.client.RemoteCalls;
+import ma.olivesmart.analysisservice.infrastructure.client.TreeTrackingClient;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.AcquisitionCandidate;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.AcquisitionRefDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.ChangeDetectionRequestDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.ChangeDetectionResultDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.ObservationBatchDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.ProcessingJobRequestDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.ProcessingResultDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.RiskAssessmentRequestDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.RiskEvaluationResultDTO;
+import ma.olivesmart.analysisservice.infrastructure.client.dto.SnapshotDTO;
+import ma.olivesmart.analysisservice.infrastructure.persistence.AnalysisAcquisitionReferenceRepository;
+import ma.olivesmart.analysisservice.infrastructure.persistence.AnalysisJobRepository;
+import ma.olivesmart.analysisservice.infrastructure.persistence.ChangeIndicatorsRepository;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
+import org.springframework.boot.context.event.ApplicationReadyEvent;
+import org.springframework.context.event.EventListener;
+import org.springframework.scheduling.annotation.Async;
+import org.springframework.stereotype.Service;
+
+import java.nio.charset.StandardCharsets;
+import java.time.Instant;
+import java.util.*;
+import java.util.stream.Collectors;
+
+/**
+ * Exécution d'une analyse (rapport, figures 15 et 16) : PENDING -> RUNNING -> COMPLETED ou FAILED.
+ * Chaque étape qui échoue arrête le job avec un failureCode ; le client suit l'avancement par polling.
+ */
+@Service
+public class AnalysisOrchestrator {
+
+    private static final Logger log = LoggerFactory.getLogger(AnalysisOrchestrator.class);
+
+    private final AnalysisJobRepository jobRepository;
+    private final AnalysisAcquisitionReferenceRepository acquisitionRepository;
+    private final ChangeIndicatorsRepository indicatorsRepository;
+    private final ImageryProviderClient imageryProvider;
+    private final ImageProcessingClient imageProcessingClient;
+    private final TreeTrackingClient treeTrackingClient;
+    private final ChangeDetectionClient changeDetectionClient;
+    private final DeclineRiskClient declineRiskClient;
+    private final RemoteCalls remoteCalls;
+
+    public AnalysisOrchestrator(AnalysisJobRepository jobRepository,
+                                AnalysisAcquisitionReferenceRepository acquisitionRepository,
+                                ChangeIndicatorsRepository indicatorsRepository,
+                                ImageryProviderClient imageryProvider,
+                                ImageProcessingClient imageProcessingClient,
+                                TreeTrackingClient treeTrackingClient,
+                                ChangeDetectionClient changeDetectionClient,
+                                DeclineRiskClient declineRiskClient,
+                                RemoteCalls remoteCalls) {
+        this.jobRepository = jobRepository;
+        this.acquisitionRepository = acquisitionRepository;
+        this.indicatorsRepository = indicatorsRepository;
+        this.imageryProvider = imageryProvider;
+        this.imageProcessingClient = imageProcessingClient;
+        this.treeTrackingClient = treeTrackingClient;
+        this.changeDetectionClient = changeDetectionClient;
+        this.declineRiskClient = declineRiskClient;
+        this.remoteCalls = remoteCalls;
+    }
+
+    @Async("analysisExecutor")
+    public void run(UUID jobId, Map<String, Object> parcelGeometry) {
+        AnalysisJob job = jobRepository.findById(jobId).orElseThrow();
+        job.setStatus(AnalysisStatus.RUNNING);
+        job.setStartedAt(Instant.now());
+        job = jobRepository.save(job);
+        try {
+            execute(job, parcelGeometry);
+            job.setStatus(AnalysisStatus.COMPLETED);
+        } catch (AnalysisFailureException e) {
+            log.warn("Analyse {} en échec : {} - {}", jobId, e.getFailureCode(), e.getMessage());
+            job.setStatus(AnalysisStatus.FAILED);
+            job.setFailureCode(e.getFailureCode());
+            job.setStatusMessage(truncate(e.getMessage()));
+        } catch (RuntimeException e) {
+            log.error("Analyse {} interrompue par une erreur inattendue", jobId, e);
+            job.setStatus(AnalysisStatus.FAILED);
+            job.setFailureCode("INTERNAL_ERROR");
+            job.setStatusMessage(truncate(e.getMessage()));
+        }
+        job.setCompletedAt(Instant.now());
+        jobRepository.save(job);
+    }
+
+    private void execute(AnalysisJob job, Map<String, Object> parcelGeometry) {
+        // 1. acquisitions de la période (Copernicus ou archive locale)
+        List<AcquisitionCandidate> candidates = imageryProvider.findAcquisitions(parcelGeometry, job.getDateFrom(), job.getDateTo());
+        if (candidates.isEmpty()) {
+            throw new AnalysisFailureException("NO_ACQUISITION", "Aucune image disponible pour cette parcelle et cette période.");
+        }
+        if (candidates.size() < 2) {
+            throw new AnalysisFailureException("INSUFFICIENT_ACQUISITIONS",
+                    "Une seule image disponible sur la période : il en faut au moins deux pour mesurer un changement.");
+        }
+        List<AcquisitionRefDTO> acquisitions = candidates.stream()
+                .map(c -> new AcquisitionRefDTO(acquisitionId(c), c.acquisitionDate(), c.source(), c.sourceReference(), c.imageReference()))
+                .toList();
+        acquisitionRepository.saveAll(acquisitions.stream()
+                .map(a -> new AnalysisAcquisitionReference(job.getId(), a.acquisitionId())).toList());
+
+        // 2. détection des couronnes par l'Image Processing Worker
+        ProcessingResultDTO processing = remoteCalls.data("IMAGE_PROCESSING", () -> imageProcessingClient.process(job.getId(),
+                new ProcessingJobRequestDTO(job.getParcelId(), parcelGeometry, acquisitions)));
+
+        // 3. suivi des arbres par Tree Tracking, une acquisition après l'autre (ordre chronologique)
+        for (ObservationBatchDTO batch : processing.batches()) {
+            remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.submitObservations(batch.acquisitionId(), batch));
+        }
+        Set<UUID> jobAcquisitions = acquisitions.stream().map(AcquisitionRefDTO::acquisitionId).collect(Collectors.toSet());
+        List<SnapshotDTO> snapshots = remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.getSnapshots(job.getParcelId()));
+        Map<UUID, List<ChangeDetectionRequestDTO.SnapshotRef>> byTree = new LinkedHashMap<>();
+        for (SnapshotDTO s : snapshots == null ? List.<SnapshotDTO>of() : snapshots) {
+            if (jobAcquisitions.contains(s.acquisitionId())) {
+                byTree.computeIfAbsent(s.treeId(), k -> new ArrayList<>())
+                        .add(new ChangeDetectionRequestDTO.SnapshotRef(s.acquisitionId(), s.observationId()));
+            }
+        }
+        if (byTree.isEmpty()) {
+            throw new AnalysisFailureException("NO_TRACKED_TREE", "Aucun arbre suivi sur les images de la période.");
+        }
+
+        // 4. indicateurs de changement par le Change Detection Worker
+        List<ChangeDetectionRequestDTO.TreeSnapshots> trees = byTree.entrySet().stream()
+                .map(e -> new ChangeDetectionRequestDTO.TreeSnapshots(e.getKey(), e.getValue())).toList();
+        ChangeDetectionResultDTO detection = remoteCalls.data("CHANGE_DETECTION",
+                () -> changeDetectionClient.detect(new ChangeDetectionRequestDTO(job.getId(), trees)));
+        job.setModelVersion(detection.modelVersion());
+        Instant computedAt = Instant.now();
+        List<ChangeIndicators> indicators = detection.indicators().stream().map(i -> {
+            ChangeIndicators entity = new ChangeIndicators();
+            entity.setJobId(job.getId());
+            entity.setTreeId(i.treeId());
+            entity.setChangeScore(i.changeScore());
+            entity.setCrownAreaVariation(i.crownAreaVariation());
+            entity.setVegetationVariation(i.vegetationVariation());
+            entity.setQualityStatus(i.qualityStatus());
+            entity.setReliable(Boolean.TRUE.equals(i.reliable()));
+            entity.setComputedAt(computedAt);
+            return entity;
+        }).toList();
+        indicatorsRepository.saveAll(indicators);
+
+        // 5. évaluation du risque par Decline Risk
+        if (indicators.isEmpty()) {
+            job.setStatusMessage("Aucun arbre comparable entre les dates de la période.");
+            return;
+        }
+        RiskAssessmentRequestDTO riskRequest = new RiskAssessmentRequestDTO(job.getId(), job.getParcelId(),
+                candidates.getLast().acquisitionDate(),
+                indicators.stream().map(i -> new RiskAssessmentRequestDTO.Indicator(i.getTreeId(), i.getChangeScore(),
+                        i.getCrownAreaVariation(), i.getVegetationVariation(), i.getReliable(), i.getQualityStatus())).toList());
+        RiskEvaluationResultDTO risk = remoteCalls.data("DECLINE_RISK", () -> declineRiskClient.evaluate(riskRequest));
+        job.setStatusMessage(indicators.size() + " arbre(s) comparé(s), " + risk.evaluatedCount() + " évalué(s), "
+                + risk.inspectionCandidateCount() + " à inspecter.");
+    }
+
+    /** Même image, même identifiant : une acquisition réutilisée par plusieurs analyses garde son identité. */
+    static UUID acquisitionId(AcquisitionCandidate candidate) {
+        String key = candidate.source() + ":" + candidate.sourceReference() + ":" + candidate.acquisitionDate();
+        return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
+    }
+
+    /** Un job resté PENDING ou RUNNING au redémarrage du service ne sera jamais terminé : on le marque en échec. */
+    @EventListener(ApplicationReadyEvent.class)
+    public void failInterruptedJobs() {
+        List<AnalysisJob> interrupted = jobRepository.findByStatusIn(AnalysisJobService.ACTIVE);
+        for (AnalysisJob job : interrupted) {
+            job.setStatus(AnalysisStatus.FAILED);
+            job.setFailureCode("INTERRUPTED");
+            job.setStatusMessage("Le service a redémarré pendant l'analyse ; relancer la demande.");
+            job.setCompletedAt(Instant.now());
+        }
+        jobRepository.saveAll(interrupted);
+    }
+
+    private static String truncate(String message) {
+        return message == null ? null : message.substring(0, Math.min(message.length(), 1000));
+    }
+}
