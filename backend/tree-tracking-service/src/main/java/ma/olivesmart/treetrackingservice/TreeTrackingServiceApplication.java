@@ -1,4 +1,4 @@
-package ma.olivesmart.tree_tracking_service;
+package ma.olivesmart.treetrackingservice;
 
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
