@@ -1,7 +1,7 @@
 package ma.olivesmart.decline_risk_service;
 
-import ma.olivesmart.decline_risk_service.infrastructure.client.StubTreeTrackingClient;
-import ma.olivesmart.decline_risk_service.infrastructure.client.TreeTrackingClient;
+import ma.olivesmart.decline_risk_service.integrations.stub.StubTreeTrackingClient;
+import ma.olivesmart.decline_risk_service.integrations.TreeTrackingClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

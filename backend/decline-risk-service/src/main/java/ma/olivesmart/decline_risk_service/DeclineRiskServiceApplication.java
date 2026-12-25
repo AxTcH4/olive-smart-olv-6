@@ -1,6 +1,6 @@
 package ma.olivesmart.decline_risk_service;
 
-import ma.olivesmart.decline_risk_service.domain.RiskRuleProperties;
+import ma.olivesmart.decline_risk_service.config.RiskRuleProperties;
 import org.springframework.boot.SpringApplication;
 import org.springframework.boot.autoconfigure.SpringBootApplication;
 import org.springframework.boot.context.properties.EnableConfigurationProperties;

@@ -24,11 +24,15 @@ risque, puis met les indicateurs à disposition.
 
 ## 4. Architecture
 ```
-presentation/    AnalysisJobController, GlobalExceptionHandler, dto/, mapper/
-application/     AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution)
-domain/          AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators, AnalysisStatus, exception/
-infrastructure/  persistence/, config/, client/ (Feign, imagerie, stub)
+controllers/   AnalysisJobController
+services/      AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution)
+repositories/  repositories JPA
+entities/      AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators
+domains/       AnalysisStatus
+dtos/, mappers/, exceptions/, config/
+integrations/  clients Feign, imagerie, stub/
 ```
+Même organisation que field-inspection-service, d'après la section 6.1 du rapport.
 
 ## 5. Workflow
 1. `POST /api/tree-changes/jobs` : contrôle de la période, lecture de la parcelle (géométrie) dans user-service,

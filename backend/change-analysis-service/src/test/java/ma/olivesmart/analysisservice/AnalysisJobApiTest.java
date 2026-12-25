@@ -3,23 +3,23 @@ package ma.olivesmart.analysisservice;
 import com.jayway.jsonpath.JsonPath;
 import feign.FeignException;
 import feign.Request;
-import ma.olivesmart.analysisservice.infrastructure.client.ChangeDetectionClient;
-import ma.olivesmart.analysisservice.infrastructure.client.DeclineRiskClient;
-import ma.olivesmart.analysisservice.infrastructure.client.ImageProcessingClient;
-import ma.olivesmart.analysisservice.infrastructure.client.ImageryProviderClient;
-import ma.olivesmart.analysisservice.infrastructure.client.ParcelClient;
-import ma.olivesmart.analysisservice.infrastructure.client.RemoteApiResponse;
-import ma.olivesmart.analysisservice.infrastructure.client.TreeTrackingClient;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.AcquisitionCandidate;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ChangeDetectionRequestDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ChangeDetectionResultDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ObservationBatchDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ParcelDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ProcessingJobRequestDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.ProcessingResultDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.RiskAssessmentRequestDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.RiskEvaluationResultDTO;
-import ma.olivesmart.analysisservice.infrastructure.client.dto.SnapshotDTO;
+import ma.olivesmart.analysisservice.integrations.ChangeDetectionClient;
+import ma.olivesmart.analysisservice.integrations.DeclineRiskClient;
+import ma.olivesmart.analysisservice.integrations.ImageProcessingClient;
+import ma.olivesmart.analysisservice.integrations.ImageryProviderClient;
+import ma.olivesmart.analysisservice.integrations.ParcelClient;
+import ma.olivesmart.analysisservice.integrations.RemoteApiResponse;
+import ma.olivesmart.analysisservice.integrations.TreeTrackingClient;
+import ma.olivesmart.analysisservice.integrations.dto.AcquisitionCandidate;
+import ma.olivesmart.analysisservice.integrations.dto.ChangeDetectionRequestDTO;
+import ma.olivesmart.analysisservice.integrations.dto.ChangeDetectionResultDTO;
+import ma.olivesmart.analysisservice.integrations.dto.ObservationBatchDTO;
+import ma.olivesmart.analysisservice.integrations.dto.ParcelDTO;
+import ma.olivesmart.analysisservice.integrations.dto.ProcessingJobRequestDTO;
+import ma.olivesmart.analysisservice.integrations.dto.ProcessingResultDTO;
+import ma.olivesmart.analysisservice.integrations.dto.RiskAssessmentDTO;
+import ma.olivesmart.analysisservice.integrations.dto.RiskEvaluationResultDTO;
+import ma.olivesmart.analysisservice.integrations.dto.SnapshotDTO;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.mockito.ArgumentCaptor;
@@ -107,7 +107,7 @@ class AnalysisJobApiTest {
                     List.of()));
         });
         when(declineRiskClient.evaluate(any())).thenAnswer(inv -> {
-            RiskAssessmentRequestDTO request = inv.getArgument(0);
+            RiskAssessmentDTO request = inv.getArgument(0);
             return ok(new RiskEvaluationResultDTO(request.analysisJobId(), request.indicators().size(), 1));
         });
     }
@@ -157,7 +157,7 @@ class AnalysisJobApiTest {
         assertThat(detection.getValue().trees()).hasSize(2);
         verify(treeTrackingClient, times(2)).submitObservations(any(), any());
 
-        ArgumentCaptor<RiskAssessmentRequestDTO> risk = ArgumentCaptor.forClass(RiskAssessmentRequestDTO.class);
+        ArgumentCaptor<RiskAssessmentDTO> risk = ArgumentCaptor.forClass(RiskAssessmentDTO.class);
         verify(declineRiskClient).evaluate(risk.capture());
         assertThat(risk.getValue().analysisDate()).isEqualTo(LocalDate.of(2021, 6, 1));
 

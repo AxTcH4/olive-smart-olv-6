@@ -1,9 +1,9 @@
 package ma.olivesmart.analysisservice;
 
-import ma.olivesmart.analysisservice.infrastructure.client.ParcelClient;
-import ma.olivesmart.analysisservice.infrastructure.client.TreeTrackingClient;
-import ma.olivesmart.analysisservice.infrastructure.client.stub.StubParcelClient;
-import ma.olivesmart.analysisservice.infrastructure.client.stub.StubTreeTrackingClient;
+import ma.olivesmart.analysisservice.integrations.ParcelClient;
+import ma.olivesmart.analysisservice.integrations.TreeTrackingClient;
+import ma.olivesmart.analysisservice.integrations.stub.StubParcelClient;
+import ma.olivesmart.analysisservice.integrations.stub.StubTreeTrackingClient;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.context.SpringBootTest;

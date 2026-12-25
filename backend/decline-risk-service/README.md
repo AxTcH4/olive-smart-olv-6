@@ -106,7 +106,7 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 
 | Variable | Défaut |
 |---|---|
-| `DECLINE_RISK_PORT` | `8085` |
+| `DECLINE_RISK_PORT` | `8084` |
 | `DECLINE_RISK_DB_URL` | `jdbc:mysql://localhost:3306/decline_risk_db?createDatabaseIfNotExist=true&serverTimezone=UTC` |
 | `DB_USERNAME` / `DB_PASSWORD` | `root` / `MYSQL_ROOT_PASSWORD` (`root` par défaut, comme `ifra/docker-compose.yaml`) |
 | `EUREKA_URL` | `http://localhost:8761/eureka/` |
@@ -123,16 +123,22 @@ mvn test
 
 ## Structure
 
-Organisation en couches, comme le demandent les conventions de l'équipe (`9rawni BALIIZ.md`, section 3) :
+Organisation par rôles, comme le décrit le rapport (section 6.1 : Controller, Service, Repository, Entity, DTO,
+Mapper, et une couche d'intégration dédiée aux clients interservices), avec les mêmes dossiers que
+field-inspection-service :
 
 ```
-presentation/    HTTP : RiskAssessmentController, GlobalExceptionHandler (exceptions -> ApiResponse),
-                 dto/ (contrats JSON), mapper/RiskMapper (DTO <-> domaine)
-application/     cas d'utilisation : RiskAssessmentService, RiskAssessmentCommand, RiskEvaluation
-domain/          règles métier : RiskRuleEngine, RiskRuleProperties, entités RiskAnalysis et
-                 RiskChronologyEntry, RiskStatus, ChangeIndicators, exception/ (exceptions métier)
-infrastructure/  persistence/ (repositories JPA), client/ (TreeTrackingClient Feign, stub)
+controllers/   RiskAssessmentController (endpoints du tableau 31)
+services/      RiskAssessmentService, RiskRuleEngine (règles de risque)
+repositories/  repositories JPA
+entities/      RiskAnalysis, RiskChronologyEntry (tableau 25)
+domains/       RiskStatus, ChangeIndicators, RiskAssessmentCommand, RiskEvaluation
+dtos/          contrats JSON du rapport (section 5.3)
+mappers/       RiskMapper (DTO <-> objets métier)
+exceptions/    exceptions métier, GlobalExceptionHandler (exceptions -> ApiResponse)
+integrations/  TreeTrackingClient (Feign), stub/
+config/        RiskRuleProperties (seuils et poids)
 ```
 
-Le domaine et l'application ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
-`GlobalExceptionHandler`, et le contrôleur convertit les objets du domaine en DTO.
+Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
+`GlobalExceptionHandler`, et le contrôleur convertit les entités en DTO avec le mapper.

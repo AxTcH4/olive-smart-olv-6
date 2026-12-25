@@ -21,12 +21,15 @@ garder l'historique des évaluations et fournir la liste priorisée des arbres �
 
 ## 4. Architecture
 ```
-presentation/    RiskAssessmentController, GlobalExceptionHandler, dto/, mapper/RiskMapper
-application/     RiskAssessmentService, RiskAssessmentCommand, RiskEvaluation
-domain/          RiskRuleEngine, RiskRuleProperties, RiskAnalysis, RiskChronologyEntry, RiskStatus,
-                 ChangeIndicators, exception/
-infrastructure/  persistence/, client/ (TreeTrackingClient, stub)
+controllers/   RiskAssessmentController
+services/      RiskAssessmentService, RiskRuleEngine
+repositories/  repositories JPA
+entities/      RiskAnalysis, RiskChronologyEntry
+domains/       RiskStatus, ChangeIndicators, RiskAssessmentCommand, RiskEvaluation
+dtos/, mappers/, exceptions/, config/ (RiskRuleProperties)
+integrations/  TreeTrackingClient, stub/
 ```
+Même organisation que field-inspection-service, d'après la section 6.1 du rapport.
 
 ## 5. Workflow
 1. change-analysis-service envoie `POST /internal/risk-assessments` avec les indicateurs de l'analyse.

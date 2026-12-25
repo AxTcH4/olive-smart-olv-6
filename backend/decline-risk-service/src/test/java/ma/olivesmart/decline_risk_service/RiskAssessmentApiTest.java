@@ -2,9 +2,9 @@ package ma.olivesmart.decline_risk_service;
 
 import feign.FeignException;
 import feign.Request;
-import ma.olivesmart.decline_risk_service.infrastructure.client.RemoteApiResponse;
-import ma.olivesmart.decline_risk_service.infrastructure.client.TreeDTO;
-import ma.olivesmart.decline_risk_service.infrastructure.client.TreeTrackingClient;
+import ma.olivesmart.decline_risk_service.integrations.RemoteApiResponse;
+import ma.olivesmart.decline_risk_service.integrations.TreeDTO;
+import ma.olivesmart.decline_risk_service.integrations.TreeTrackingClient;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;

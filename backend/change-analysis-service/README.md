@@ -157,20 +157,24 @@ images 2019 et 2021) : job `COMPLETED`, 339 arbres comparés, 245 évalués, 11 
 
 ## Structure
 
-Organisation en couches, comme le demandent les conventions de l'équipe (`9rawni BALIIZ.md`, section 3) :
+Organisation par rôles, comme le décrit le rapport (section 6.1 : Controller, Service, Repository, Entity, DTO,
+Mapper, et une couche d'intégration dédiée aux clients interservices), avec les mêmes dossiers que
+field-inspection-service :
 
 ```
-presentation/    HTTP : AnalysisJobController, GlobalExceptionHandler (exceptions -> ApiResponse),
-                 dto/ (contrats JSON), mapper/AnalysisMapper (domaine -> DTO)
-application/     cas d'utilisation : AnalysisJobService (création, consultation),
-                 AnalysisOrchestrator (exécution asynchrone)
-domain/          entités AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators, AnalysisStatus,
-                 exception/ (InvalidParcelException, AnalysisJobNotFoundException...)
-infrastructure/  persistence/ (repositories JPA), config/ (exécuteur asynchrone, propriétés),
-                 client/ : ParcelClient, TreeTrackingClient, DeclineRiskClient (Feign + Eureka),
-                 ImageProcessingClient, ChangeDetectionClient (Feign, URL des workers),
-                 ImageryProviderClient (archive locale, Copernicus), RemoteCalls, dto/, stub/
+controllers/   AnalysisJobController (endpoints du tableau 30)
+services/      AnalysisJobService (création, consultation), AnalysisOrchestrator (exécution asynchrone)
+repositories/  repositories JPA
+entities/      AnalysisJob, AnalysisAcquisitionReference, ChangeIndicators
+domains/       AnalysisStatus
+dtos/          contrats JSON du rapport (section 5.3)
+mappers/       AnalysisMapper (entités -> DTO)
+exceptions/    exceptions métier, GlobalExceptionHandler (exceptions -> ApiResponse)
+integrations/  ParcelClient, TreeTrackingClient, DeclineRiskClient (Feign + Eureka),
+               ImageProcessingClient, ChangeDetectionClient (Feign, URL des workers),
+               ImageryProviderClient (archive locale, Copernicus), RemoteCalls, dto/, stub/
+config/        exécuteur asynchrone, propriétés
 ```
 
-Le domaine et l'application ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
-`GlobalExceptionHandler`, et le contrôleur convertit les objets du domaine en DTO.
+Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans
+`GlobalExceptionHandler`, et le contrôleur convertit les entités en DTO avec le mapper.
