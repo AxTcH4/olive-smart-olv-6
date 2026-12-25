@@ -71,6 +71,16 @@
             <groupId>org.springframework.boot</groupId>
             <artifactId>spring-boot-starter-actuator</artifactId>
         </dependency>
+        <!-- Prometheus text format for /actuator/prometheus (spec section J: Actuator + Micrometer + Prometheus). -->
+        <dependency>
+            <groupId>io.micrometer</groupId>
+            <artifactId>micrometer-registry-prometheus</artifactId>
+        </dependency>
+        <!-- Tracing (spec section J: Micrometer Tracing) and OTLP export to Tempo. Versions come from the Boot 4.2.0 BOM. -->
+        <dependency>
+            <groupId>org.springframework.boot</groupId>
+            <artifactId>spring-boot-starter-opentelemetry</artifactId>
+        </dependency>
         <!-- Resilience4j core + Micrometer binder. Versions come from the Spring Cloud 2026.0.0 BOM (Resilience4j 2.4.0). -->
         <dependency>
             <groupId>io.github.resilience4j</groupId>
