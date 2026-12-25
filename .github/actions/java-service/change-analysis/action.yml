@@ -1,0 +1,31 @@
+name: Change analysis service
+description: Build and test change-analysis-service. Tests run on an in-memory H2 database and stub the other services, so no MySQL container is needed.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "25"
+        cache: maven
+        cache-dependency-path: |
+          backend/pom.xml
+          backend/api-contract/pom.xml
+          backend/change-analysis-service/pom.xml
+
+    # The backend reactor is not used: its module list is currently broken.
+    - name: Install backend parent POM only
+      shell: bash
+      working-directory: backend
+      run: mvn -B -N install
+
+    - name: Build and install api-contract
+      shell: bash
+      working-directory: backend/api-contract
+      run: mvn -B clean install -DskipTests
+
+    - name: Verify change-analysis-service
+      shell: bash
+      working-directory: backend/change-analysis-service
+      run: ./mvnw -B verify

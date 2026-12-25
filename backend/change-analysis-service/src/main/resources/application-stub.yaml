@@ -1,0 +1,7 @@
+# Profil de développement : user-service et tree-tracking-service remplacés par des stubs en mémoire.
+# Lancement : mvn spring-boot:run -Dspring-boot.run.profiles=stub
+olivesmart:
+  stub:
+    # parcelle de démonstration (GeoJSON WGS 84) ; à adapter à l'emprise des images de l'archive
+    parcel-geometry: ${STUB_PARCEL_GEOMETRY:{"type":"Polygon","coordinates":[[[16.4700,40.7600],[16.4740,40.7600],[16.4740,40.7630],[16.4700,40.7630],[16.4700,40.7600]]]}}
+    match-distance-m: 2.5

@@ -1,21 +1,80 @@
 server:
-  port: 8082
+  port: ${CHANGE_ANALYSIS_PORT:8082}
+
 spring:
   application:
-    name: CHANGE-ANALYSIS-SERVICE
-    datasource:
-      driver-class-name: com.mysql.cj.jdbc.Driver
-      url: #TODO: add database url
-      username: "root"
-      password: ""
-    jpa:
-      hibernate:
-        ddl-auto: update
-        show-sql: true
+    name: change-analysis-service
+  datasource:
+    url: ${CHANGE_ANALYSIS_DB_URL:jdbc:mysql://localhost:${MYSQL_PORT:3306}/change_analysis_db?createDatabaseIfNotExist=true&serverTimezone=UTC}
+    username: ${DB_USERNAME:root}
+    password: ${DB_PASSWORD:${MYSQL_ROOT_PASSWORD:root}}
+  jpa:
+    hibernate:
+      ddl-auto: update
+    open-in-view: false
+  rabbitmq:
+    host: ${RABBITMQ_HOST:localhost}
+    port: ${RABBITMQ_PORT:5672}
+    username: ${RABBITMQ_USERNAME:olivesmart}
+    password: ${RABBITMQ_PASSWORD:olivesmart}
+    listener:
+      simple:
+        # une analyse à la fois par consommateur ; message acquitté à la fin du traitement
+        prefetch: 1
+        # un message en erreur part dans la file .dlq au lieu d'être rejoué sans fin
+        default-requeue-rejected: false
+  cloud:
+    openfeign:
+      client:
+        config:
+          default:
+            connect-timeout: 2000
+            read-timeout: 10000
+          # le traitement d'image et la comparaison siamoise peuvent durer plusieurs minutes
+          image-processing-worker:
+            read-timeout: 1800000
+          change-detection-worker:
+            read-timeout: 600000
+          tree-tracking-service:
+            read-timeout: 120000
+          decline-risk-service:
+            read-timeout: 60000
 
 eureka:
   client:
     service-url:
-      defaultZone: http://localhost:8761/eureka/
+      defaultZone: ${EUREKA_URL:http://localhost:8761/eureka/}
   instance:
     prefer-ip-address: true
+
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info
+  health:
+    rabbit:
+      enabled: ${MESSAGING_ENABLED:true}
+
+olivesmart:
+  messaging:
+    # true : la demande d'analyse passe par RabbitMQ (AnalysisRequested) ; false : exécuteur local, sans broker
+    enabled: ${MESSAGING_ENABLED:true}
+    exchange: olivesmart.events
+    dead-letter-exchange: olivesmart.events.dlx
+    analysis-requested-queue: change-analysis.analysis-requested
+  workers:
+    # Image Processing et Change Detection : une seule application FastAPI (python-workers)
+    url: ${WORKERS_URL:http://localhost:8000}
+  analysis:
+    concurrent-jobs: 2
+    queue-capacity: 50
+  imagery:
+    # local-archive : orthophotos très haute résolution déjà disponibles (démo OQDS, 0,5 m)
+    # copernicus : catalogue Sentinel-2 L2A (10 m, refusé par le worker : couronnes trop petites)
+    provider: ${IMAGERY_PROVIDER:local-archive}
+    copernicus:
+      stac-url: https://stac.dataspace.copernicus.eu/v1/search
+      collection: sentinel-2-l2a
+      max-cloud-cover: 20
+    local-archive: []

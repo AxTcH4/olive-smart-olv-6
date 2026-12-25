@@ -16,5 +16,27 @@ services:
       timeout: 5s
       retries: 10
 
+  # Broker des échanges asynchrones (rapport, section 2.3.4). Console : http://localhost:15672
+  rabbitmq:
+    image: rabbitmq:4-management
+    container_name: olivesmart-rabbitmq
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: ${RABBITMQ_USERNAME:-olivesmart}
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:-olivesmart}
+      # une analyse peut durer plus de 30 min avant l'acquittement du message (délai par défaut de RabbitMQ)
+      RABBITMQ_SERVER_ADDITIONAL_ERL_ARGS: "-rabbit consumer_timeout 7200000"
+    ports:
+      - "${RABBITMQ_PORT:-5672}:5672"
+      - "${RABBITMQ_MANAGEMENT_PORT:-15672}:15672"
+    volumes:
+      - rabbitmq-data:/var/lib/rabbitmq
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "ping"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
 volumes:
   mysql-data:
+  rabbitmq-data:

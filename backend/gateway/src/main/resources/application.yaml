@@ -10,6 +10,18 @@ spring:
       server:
         webflux:
           routes:
+            # Decline Risk avant user-service et tree-tracking-service : /api/parcels/** et /api/trees/**
+            # captureraient sinon les risques d'une parcelle ou d'un arbre (rapport, tableau 31)
+            - id: decline-risk-service
+              uri: lb://DECLINE-RISK-SERVICE
+              predicates:
+                - Path=/api/trees/*/risk-assessments,/api/parcels/*/risk-assessments
+
+            - id: change-analysis-service
+              uri: lb://CHANGE-ANALYSIS-SERVICE
+              predicates:
+                - Path=/api/tree-changes/**
+
             - id: user-service
               uri: lb://USER-SERVICE
               predicates:

@@ -1,0 +1,31 @@
+name: Decline risk service
+description: Build and test decline-risk-service. Tests run on an in-memory H2 database and stub the other services, so no MySQL container is needed.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "25"
+        cache: maven
+        cache-dependency-path: |
+          backend/pom.xml
+          backend/api-contract/pom.xml
+          backend/decline-risk-service/pom.xml
+
+    # The backend reactor is not used: its module list is currently broken.
+    - name: Install backend parent POM only
+      shell: bash
+      working-directory: backend
+      run: mvn -B -N install
+
+    - name: Build and install api-contract
+      shell: bash
+      working-directory: backend/api-contract
+      run: mvn -B clean install -DskipTests
+
+    - name: Verify decline-risk-service
+      shell: bash
+      working-directory: backend/decline-risk-service
+      run: ./mvnw -B verify
