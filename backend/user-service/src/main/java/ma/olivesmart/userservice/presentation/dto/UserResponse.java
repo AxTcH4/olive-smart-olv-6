@@ -1,7 +1,7 @@
 package ma.olivesmart.userservice.presentation.dto;
 
-import ma.olivesmart.userservice.domain.Role;
-import ma.olivesmart.userservice.domain.User;
+import ma.olivesmart.userservice.domain.model.Role;
+import ma.olivesmart.userservice.domain.model.User;
 
 public record UserResponse(Long id, String email, String fullName, Role role) {
 

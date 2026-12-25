@@ -1,6 +1,6 @@
-package ma.olivesmart.userservice.infrastructure;
+package ma.olivesmart.userservice.infrastructure.security;
 
-import ma.olivesmart.userservice.domain.User;
+import ma.olivesmart.userservice.domain.model.User;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.security.oauth2.jose.jws.MacAlgorithm;
 import org.springframework.security.oauth2.jwt.JwsHeader;

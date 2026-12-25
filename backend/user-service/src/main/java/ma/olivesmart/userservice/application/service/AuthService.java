@@ -1,9 +1,14 @@
-package ma.olivesmart.userservice.application;
+package ma.olivesmart.userservice.application.service;
 
 import lombok.RequiredArgsConstructor;
-import ma.olivesmart.userservice.domain.*;
-import ma.olivesmart.userservice.infrastructure.JwtService;
-import ma.olivesmart.userservice.infrastructure.UserRepository;
+import ma.olivesmart.userservice.application.result.LoginResult;
+import ma.olivesmart.userservice.domain.exception.EmailAlreadyUsedException;
+import ma.olivesmart.userservice.domain.exception.InvalidCredentialsException;
+import ma.olivesmart.userservice.domain.exception.InvalidRoleException;
+import ma.olivesmart.userservice.domain.model.Role;
+import ma.olivesmart.userservice.domain.model.User;
+import ma.olivesmart.userservice.infrastructure.security.JwtService;
+import ma.olivesmart.userservice.infrastructure.repository.UserRepository;
 import org.springframework.security.crypto.password.PasswordEncoder;
 import org.springframework.stereotype.Service;
 import org.springframework.transaction.annotation.Transactional;

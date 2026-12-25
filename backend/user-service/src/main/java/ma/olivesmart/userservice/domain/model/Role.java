@@ -1,4 +1,4 @@
-package ma.olivesmart.userservice.domain;
+package ma.olivesmart.userservice.domain.model;
 
 public enum Role {
     ADMIN,
