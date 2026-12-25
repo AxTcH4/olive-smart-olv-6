@@ -1,0 +1,13 @@
+name: Python worker
+description: Syntax-check the Python workers. Dependencies are not installed and no tests exist yet.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-python@v7
+      with:
+        python-version: "3.14"
+
+    - name: Compile all sources
+      shell: bash
+      run: python -m compileall -q python-workers

@@ -1,0 +1,32 @@
+name: Field Inspection service
+description: Build and test the Field Inspection service. The calling job must provide a MySQL service container and the FI_TEST_DB_* variables.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "17"
+        cache: maven
+        cache-dependency-path: |
+          backend/pom.xml
+          backend/api-contract/pom.xml
+          backend/field-inspection-service/pom.xml
+
+    # The backend reactor is not used: its module list is currently broken.
+    - name: Install backend parent POM only
+      shell: bash
+      working-directory: backend
+      run: mvn -B -N install
+
+    # api-contract targets Java 25 in its POM; the overrides keep it readable from Java 17.
+    - name: Build and install api-contract
+      shell: bash
+      working-directory: backend/api-contract
+      run: mvn -B clean install -DskipTests -Dmaven.compiler.source=17 -Dmaven.compiler.target=17
+
+    - name: Verify field-inspection-service
+      shell: bash
+      working-directory: backend/field-inspection-service
+      run: ./mvnw -B verify
