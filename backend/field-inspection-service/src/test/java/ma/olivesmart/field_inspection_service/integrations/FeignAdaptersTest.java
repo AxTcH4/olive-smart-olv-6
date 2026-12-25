@@ -18,6 +18,14 @@ import org.junit.jupiter.api.Test;
 
 class FeignAdaptersTest {
 
+    /** Default thresholds (min 5 calls): none of these single-call tests can open a circuit. */
+    private static io.github.resilience4j.circuitbreaker.CircuitBreakerRegistry registry() {
+        return new ma.olivesmart.field_inspection_service.config.ResilienceConfig().circuitBreakerRegistry(
+                new ma.olivesmart.field_inspection_service.config.ResilienceProperties(
+                        new ma.olivesmart.field_inspection_service.config.ResilienceProperties.Instance(10, 5, 50f, java.time.Duration.ofSeconds(10), 3),
+                        new ma.olivesmart.field_inspection_service.config.ResilienceProperties.Instance(10, 5, 50f, java.time.Duration.ofSeconds(10), 3)));
+    }
+
     private static final UUID TREE = UUID.randomUUID();
 
     private static Request request() {
@@ -29,7 +37,7 @@ class FeignAdaptersTest {
     }
 
     private final TreeTrackingFeignApi treeApi = mock(TreeTrackingFeignApi.class);
-    private final FeignTreeTrackingClient tree = new FeignTreeTrackingClient(treeApi);
+    private final FeignTreeTrackingClient tree = new FeignTreeTrackingClient(treeApi, registry());
 
     @Test void history200MeansRecognised() {
         when(treeApi.history(any())).thenReturn(response(200));
@@ -61,7 +69,7 @@ class FeignAdaptersTest {
     }
 
     private final RiskCandidatesFeignApi riskApi = mock(RiskCandidatesFeignApi.class);
-    private final FeignRiskCandidatesClient risk = new FeignRiskCandidatesClient(riskApi);
+    private final FeignRiskCandidatesClient risk = new FeignRiskCandidatesClient(riskApi, registry());
 
     @Test void candidatesPassThrough() {
         RiskCandidate c = new RiskCandidate(TREE, UUID.randomUUID());
