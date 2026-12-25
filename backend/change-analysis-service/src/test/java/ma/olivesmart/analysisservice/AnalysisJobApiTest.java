@@ -185,15 +185,31 @@ class AnalysisJobApiTest {
     }
 
     @Test
-    void uneSeuleImageNeSuffitPas() throws Exception {
+    void uneSeuleImageTermineLeJobSansIndicateur() throws Exception {
         doReturn(List.of(new AcquisitionCandidate("LOCAL_ARCHIVE", "oqds-2019", LocalDate.of(2019, 6, 1), "/data/2019.tif")))
                 .when(imageryProvider).findAcquisitions(any(), any(), any());
         String jobId = createJob("2019-01-01", "2019-12-31");
         String result = waitForEnd(jobId);
-        assertThat((String) JsonPath.read(result, "$.data.failureCode")).isEqualTo("INSUFFICIENT_ACQUISITIONS");
+        // rapport, UC-01 : résultat métier explicite, pas un échec
+        assertThat((String) JsonPath.read(result, "$.data.status")).isEqualTo("COMPLETED");
+        assertThat((String) JsonPath.read(result, "$.data.statusMessage")).contains("Une seule image");
+        mvc.perform(get("/api/tree-changes/jobs/{id}/results", jobId))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.data.length()").value(0));
+        verify(imageProcessingClient, never()).process(any(), any());
+    }
+
+    @Test
+    void resultatsDemandesTropTot() throws Exception {
+        doAnswer(inv -> {
+            Thread.sleep(500);
+            return List.of();
+        }).when(imageryProvider).findAcquisitions(any(), any(), any());
+        String jobId = createJob("2019-01-01", "2021-12-31");
         mvc.perform(get("/api/tree-changes/jobs/{id}/results", jobId))
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.error.code").value("JOB_NOT_COMPLETED"));
+        waitForEnd(jobId);
     }
 
     @Test

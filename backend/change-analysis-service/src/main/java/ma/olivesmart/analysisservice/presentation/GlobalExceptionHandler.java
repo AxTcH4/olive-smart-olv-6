@@ -23,7 +23,7 @@ public class GlobalExceptionHandler {
         return error(HttpStatus.NOT_FOUND, e);
     }
 
-    @ExceptionHandler({InvalidAnalysisPeriodException.class, InvalidFinalStatusException.class})
+    @ExceptionHandler({InvalidAnalysisPeriodException.class, InvalidFinalStatusException.class, InvalidParcelException.class})
     public ResponseEntity<ApiResponse<Void>> badRequest(AnalysisException e) {
         return error(HttpStatus.BAD_REQUEST, e);
     }
@@ -32,11 +32,6 @@ public class GlobalExceptionHandler {
             AnalysisJobAlreadyFinishedException.class})
     public ResponseEntity<ApiResponse<Void>> conflict(AnalysisException e) {
         return error(HttpStatus.CONFLICT, e);
-    }
-
-    @ExceptionHandler(InvalidParcelException.class)
-    public ResponseEntity<ApiResponse<Void>> unprocessable(AnalysisException e) {
-        return error(HttpStatus.UNPROCESSABLE_CONTENT, e);
     }
 
     @ExceptionHandler(UserServiceUnavailableException.class)

@@ -51,11 +51,11 @@ est gardé (traçabilité) mais n'est pas classé par decline-risk-service.
 | HTTP | Code | Cas |
 |---|---|---|
 | 400 | `INVALID_PERIOD` | `dateFrom` après `dateTo` |
+| 400 | `PARCEL_WITHOUT_GEOMETRY` | La parcelle n'a pas de géométrie |
 | 400 | `VALIDATION_ERROR`, `INVALID_REQUEST` | Champ manquant ou illisible |
 | 404 | `PARCEL_NOT_FOUND`, `JOB_NOT_FOUND` | Parcelle ou job inconnu |
 | 409 | `JOB_ALREADY_RUNNING` | Une analyse de la même parcelle et de la même période est en cours |
 | 409 | `JOB_NOT_COMPLETED`, `JOB_ALREADY_FINISHED` | Résultats demandés trop tôt ; job déjà terminé |
-| 422 | `PARCEL_WITHOUT_GEOMETRY` | La parcelle n'a pas de géométrie |
 | 503 | `USER_SERVICE_UNAVAILABLE` | user-service injoignable |
 
 ## Orchestration (AnalysisOrchestrator)
@@ -64,12 +64,14 @@ Exécutée hors du thread HTTP (`@Async`, pool `analysisExecutor`, 2 analyses en
 
 | Étape | Appel | Échec possible (`failureCode`) |
 |---|---|---|
-| 1. Images de la période | `ImageryProviderClient` | `NO_ACQUISITION`, `INSUFFICIENT_ACQUISITIONS` (il faut 2 dates), `COPERNICUS_UNAVAILABLE` |
+| 1. Images de la période | `ImageryProviderClient` | `COPERNICUS_UNAVAILABLE`. Moins de 2 images : pas un échec, voir ci-dessous |
 | 2. Couronnes | Image Processing Worker `POST /processing/jobs/{jobId}` | code du worker, par exemple `INCOMPATIBLE_RESOLUTION`, `IMAGE_NOT_FOUND` |
 | 3. Suivi des arbres | tree-tracking-service `POST /internal/acquisitions/{acquisitionId}/observations`, puis `GET /internal/parcels/{parcelId}/snapshots` | code renvoyé, `TREE_TRACKING_UNAVAILABLE`, `NO_TRACKED_TREE` |
 | 4. Indicateurs | Change Detection Worker `POST /change-detection/jobs` | code du worker, par exemple `MODEL_UNAVAILABLE` |
 | 5. Risque | decline-risk-service `POST /internal/risk-assessments` | code renvoyé, `DECLINE_RISK_UNAVAILABLE` |
 
+- **Moins de deux images sur la période** (rapport, UC-01) : le job se termine en `COMPLETED`, sans indicateur,
+  avec un `statusMessage` explicite. `FAILED` est réservé à l'échec d'un worker ou d'une source.
 - Les lots d'observations sont transmis à tree-tracking-service **par ce service** (figure 15 et tableau 34),
   dans l'ordre chronologique des acquisitions.
 - L'identifiant d'une acquisition est dérivé de sa source, de sa référence et de sa date : la même image garde le même
@@ -144,7 +146,7 @@ mvn test
 ```
 
 - `AnalysisJobApiTest` (H2, dépendances simulées) : analyse complète puis résultats, filtrage des snapshots, code
-  d'erreur du worker repris dans `failureCode`, une seule image, période invalide, parcelle inconnue, job inconnu,
+  d'erreur du worker repris dans `failureCode`, une seule image (COMPLETED sans indicateur), résultats demandés trop tôt, période invalide, parcelle inconnue, job inconnu,
   fin de traitement refusée sur un job terminé.
 - `StubTreeTrackingClientTest`, `StubProfileTest` : profil de développement.
 

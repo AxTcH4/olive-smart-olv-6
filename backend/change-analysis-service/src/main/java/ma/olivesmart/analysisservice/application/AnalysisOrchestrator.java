@@ -102,12 +102,16 @@ public class AnalysisOrchestrator {
     private void execute(AnalysisJob job, Map<String, Object> parcelGeometry) {
         // 1. acquisitions de la période (Copernicus ou archive locale)
         List<AcquisitionCandidate> candidates = imageryProvider.findAcquisitions(parcelGeometry, job.getDateFrom(), job.getDateTo());
+        // rapport, UC-01 : sans acquisition exploitable, le job se termine avec un résultat métier explicite ;
+        // FAILED est réservé à l'échec d'un worker ou d'une source
         if (candidates.isEmpty()) {
-            throw new AnalysisFailureException("NO_ACQUISITION", "Aucune image disponible pour cette parcelle et cette période.");
+            job.setStatusMessage("Aucune image disponible pour cette parcelle et cette période : aucun indicateur produit.");
+            return;
         }
         if (candidates.size() < 2) {
-            throw new AnalysisFailureException("INSUFFICIENT_ACQUISITIONS",
-                    "Une seule image disponible sur la période : il en faut au moins deux pour mesurer un changement.");
+            job.setStatusMessage("Une seule image disponible sur la période : il en faut au moins deux pour mesurer "
+                    + "un changement. Aucun indicateur produit.");
+            return;
         }
         List<AcquisitionRefDTO> acquisitions = candidates.stream()
                 .map(c -> new AcquisitionRefDTO(acquisitionId(c), c.acquisitionDate(), c.source(), c.sourceReference(), c.imageReference()))

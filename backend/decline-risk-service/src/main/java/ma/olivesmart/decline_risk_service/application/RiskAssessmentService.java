@@ -6,6 +6,8 @@ import ma.olivesmart.decline_risk_service.domain.RiskAnalysis;
 import ma.olivesmart.decline_risk_service.domain.RiskChronologyEntry;
 import ma.olivesmart.decline_risk_service.domain.RiskRuleEngine;
 import ma.olivesmart.decline_risk_service.domain.RiskStatus;
+import ma.olivesmart.decline_risk_service.domain.exception.InconsistentTreeReferenceException;
+import ma.olivesmart.decline_risk_service.domain.exception.InvalidIndicatorsException;
 import ma.olivesmart.decline_risk_service.domain.exception.TreeNotFoundException;
 import ma.olivesmart.decline_risk_service.domain.exception.TreeTrackingUnavailableException;
 import ma.olivesmart.decline_risk_service.infrastructure.client.RemoteApiResponse;
@@ -21,6 +23,7 @@ import java.time.Instant;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.EnumSet;
+import java.util.HashSet;
 import java.util.List;
 import java.util.UUID;
 
@@ -49,6 +52,12 @@ public class RiskAssessmentService {
         Instant now = Instant.now();
         List<RiskAnalysis> evaluated = new ArrayList<>();
         List<RiskEvaluation.SkippedTree> skipped = new ArrayList<>();
+        var seen = new HashSet<UUID>();
+        for (ChangeIndicators indicators : command.indicators()) {
+            if (!seen.add(indicators.treeId())) {
+                throw new InvalidIndicatorsException("L'arbre " + indicators.treeId() + " apparaît deux fois dans la demande.");
+            }
+        }
 
         for (ChangeIndicators indicators : command.indicators()) {
             UUID treeId = indicators.treeId();
@@ -62,6 +71,9 @@ public class RiskAssessmentService {
                 continue;
             }
             TreeDTO tree = fetchTree(treeId);
+            if (command.parcelId() != null && tree.parcelId() != null && !command.parcelId().equals(tree.parcelId())) {
+                throw new InconsistentTreeReferenceException(treeId, tree.parcelId(), command.parcelId());
+            }
             RiskAnalysis analysis = riskAnalysisRepository.findByTreeId(treeId).orElseGet(RiskAnalysis::new);
             List<RiskStatus> previous = analysis.getChronology().stream().map(RiskChronologyEntry::getStatus).toList();
 

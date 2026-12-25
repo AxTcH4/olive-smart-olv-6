@@ -1,6 +1,8 @@
 package ma.olivesmart.decline_risk_service.presentation;
 
 import ma.olivesmart.contract.ApiResponse;
+import ma.olivesmart.decline_risk_service.domain.exception.InconsistentTreeReferenceException;
+import ma.olivesmart.decline_risk_service.domain.exception.InvalidIndicatorsException;
 import ma.olivesmart.decline_risk_service.domain.exception.TreeNotFoundException;
 import ma.olivesmart.decline_risk_service.domain.exception.TreeTrackingUnavailableException;
 import org.slf4j.Logger;
@@ -27,6 +29,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(TreeTrackingUnavailableException.class)
     public ResponseEntity<ApiResponse<Void>> dependency(TreeTrackingUnavailableException e) {
         return error(HttpStatus.SERVICE_UNAVAILABLE, e.getMessage(), "TREE_TRACKING_UNAVAILABLE");
+    }
+
+    @ExceptionHandler(InconsistentTreeReferenceException.class)
+    public ResponseEntity<ApiResponse<Void>> inconsistent(InconsistentTreeReferenceException e) {
+        return error(HttpStatus.CONFLICT, e.getMessage(), "INCONSISTENT_TREE_REFERENCE");
+    }
+
+    @ExceptionHandler(InvalidIndicatorsException.class)
+    public ResponseEntity<ApiResponse<Void>> invalidIndicators(InvalidIndicatorsException e) {
+        return error(HttpStatus.BAD_REQUEST, e.getMessage(), "INVALID_INDICATORS");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

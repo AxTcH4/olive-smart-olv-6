@@ -39,7 +39,7 @@ infrastructure/  persistence/, config/, client/ (Feign, imagerie, stub)
 5. tree-tracking-service : envoi des lots d'observations, lecture des snapshots de la parcelle.
 6. Change Detection Worker : indicateurs par arbre, enregistrés dans `change_indicators`.
 7. decline-risk-service : évaluation du risque.
-8. Job `COMPLETED` ; en cas d'erreur, `FAILED` avec le code de l'étape (par exemple `INCOMPATIBLE_RESOLUTION`).
+8. Job `COMPLETED` (aussi quand il y a moins de deux images : résultat métier explicite, rapport UC-01) ; en cas d'erreur, `FAILED` avec le code de l'étape (par exemple `INCOMPATIBLE_RESOLUTION`).
 
 ## 6. Inputs and Outputs
 | Endpoint | Entrée | Sortie |

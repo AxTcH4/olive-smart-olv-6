@@ -31,7 +31,8 @@ infrastructure/  persistence/, client/ (TreeTrackingClient, stub)
 ## 5. Workflow
 1. change-analysis-service envoie `POST /internal/risk-assessments` avec les indicateurs de l'analyse.
 2. Pour chaque arbre : indicateur non fiable -> ignoré ; job déjà compté -> ignoré.
-3. Lecture de l'arbre dans tree-tracking-service (parcelle, position).
+3. Lecture de l'arbre dans tree-tracking-service (parcelle, position) ; arbre inconnu -> 404, arbre d'une autre
+   parcelle -> 409 (rapport, UC-04). Dans ces cas, rien n'est enregistré.
 4. `RiskRuleEngine` : score = moyenne pondérée des signaux de perte × coefficient saisonnier, puis classement par seuils
    et règle de persistance.
 5. Mise à jour du risque courant de l'arbre et ajout d'une entrée de chronologie.

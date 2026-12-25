@@ -124,4 +124,25 @@ class RiskAssessmentApiTest {
                 .andExpect(status().isNotFound())
                 .andExpect(jsonPath("$.error.code").value("TREE_NOT_FOUND"));
     }
+
+    @Test
+    void arbreDUneAutreParcelle() throws Exception {
+        UUID tree = UUID.randomUUID();
+        when(treeTrackingClient.getTree(tree)).thenReturn(
+                new RemoteApiResponse<>(true, "ok", new TreeDTO(tree, UUID.randomUUID(), 40.0, 16.0, "TRACKED")));
+        mvc.perform(post("/internal/risk-assessments").contentType(MediaType.APPLICATION_JSON)
+                        .content(body(UUID.randomUUID(), indicator(tree, 0.8, true))))
+                .andExpect(status().isConflict())
+                .andExpect(jsonPath("$.error.code").value("INCONSISTENT_TREE_REFERENCE"));
+        mvc.perform(get("/api/trees/{id}/risk-assessments", tree)).andExpect(jsonPath("$.data.length()").value(0));
+    }
+
+    @Test
+    void memeArbreDeuxFois() throws Exception {
+        UUID tree = UUID.randomUUID();
+        mvc.perform(post("/internal/risk-assessments").contentType(MediaType.APPLICATION_JSON)
+                        .content(body(UUID.randomUUID(), indicator(tree, 0.8, true) + "," + indicator(tree, 0.2, true))))
+                .andExpect(status().isBadRequest())
+                .andExpect(jsonPath("$.error.code").value("INVALID_INDICATORS"));
+    }
 }

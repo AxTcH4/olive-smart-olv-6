@@ -40,8 +40,9 @@ Réponse `data` : `{analysisJobId, evaluatedCount, inspectionCandidateCount, ass
 
 | HTTP | Code | Cas (UC-04) |
 |---|---|---|
-| 400 | `INVALID_INDICATORS`, `INVALID_REQUEST` | Indicateurs incomplets ou hors bornes |
+| 400 | `INVALID_INDICATORS`, `INVALID_REQUEST` | Indicateurs incomplets, hors bornes, ou même arbre deux fois |
 | 404 | `TREE_NOT_FOUND` | Arbre inconnu de tree-tracking-service (rien n'est enregistré) |
+| 409 | `INCONSISTENT_TREE_REFERENCE` | L'arbre n'appartient pas à la parcelle de l'analyse (rien n'est enregistré) |
 | 503 | `TREE_TRACKING_UNAVAILABLE` | tree-tracking-service injoignable |
 
 Un même `analysisJobId` n'est jamais compté deux fois pour un arbre (`ALREADY_EVALUATED`) : un nouvel envoi après
@@ -118,7 +119,7 @@ mvn test
 
 - `RiskRuleEngineTest` : score, poids, coefficient saisonnier, seuils, persistance, alerte forte.
 - `RiskAssessmentApiTest` (H2, tree-tracking-service simulé) : évaluation puis consultation, ordre des candidats,
-  historique, idempotence, indicateurs invalides, arbre inconnu.
+  historique, idempotence, indicateurs invalides, arbre inconnu, arbre d'une autre parcelle, arbre en double.
 
 ## Structure
 
