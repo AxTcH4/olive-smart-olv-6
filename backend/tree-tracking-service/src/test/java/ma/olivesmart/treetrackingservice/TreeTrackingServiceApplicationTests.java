@@ -1,10 +1,10 @@
-package ma.olivesmart.tree_tracking_service;
+package ma.olivesmart.treetrackingservice;
 
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.test.context.SpringBootTest;
 
 @SpringBootTest
-class WorkspaceServiceApplicationTests {
+class TreeTrackingServiceApplicationTests {
 
     @Test
     void contextLoads() {
