@@ -10,11 +10,25 @@ eureka:
   client:
     enabled: false
 management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: change-analysis-service
   health:
     rabbit:
       enabled: false
+  tracing:
+    export:
+      enabled: false
 olivesmart:
+  security:
+    enabled: false
   messaging:
     enabled: false
   workers:
     url: http://localhost:1
+jwt:
+  secret: test-only-secret-key-for-unit-tests-0123456789

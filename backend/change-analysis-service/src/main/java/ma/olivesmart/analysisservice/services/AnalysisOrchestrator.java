@@ -25,6 +25,8 @@ import ma.olivesmart.analysisservice.integrations.dto.SnapshotDTO;
 import ma.olivesmart.analysisservice.repositories.AnalysisAcquisitionReferenceRepository;
 import ma.olivesmart.analysisservice.repositories.AnalysisJobRepository;
 import ma.olivesmart.analysisservice.repositories.ChangeIndicatorsRepository;
+import io.micrometer.core.instrument.MeterRegistry;
+import io.micrometer.core.instrument.Timer;
 import org.slf4j.Logger;
 import org.slf4j.LoggerFactory;
 import org.springframework.boot.context.event.ApplicationReadyEvent;
@@ -32,6 +34,7 @@ import org.springframework.context.event.EventListener;
 import org.springframework.stereotype.Service;
 
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
 import java.time.Instant;
 import java.util.*;
 import java.util.stream.Collectors;
@@ -55,6 +58,7 @@ public class AnalysisOrchestrator {
     private final DeclineRiskClient declineRiskClient;
     private final RemoteCalls remoteCalls;
     private final MessagingProperties messagingProperties;
+    private final MeterRegistry meterRegistry;
     private final Instant startedAt = Instant.now();
 
     public AnalysisOrchestrator(AnalysisJobRepository jobRepository,
@@ -66,7 +70,8 @@ public class AnalysisOrchestrator {
                                 ChangeDetectionClient changeDetectionClient,
                                 DeclineRiskClient declineRiskClient,
                                 RemoteCalls remoteCalls,
-                                MessagingProperties messagingProperties) {
+                                MessagingProperties messagingProperties,
+                                MeterRegistry meterRegistry) {
         this.jobRepository = jobRepository;
         this.acquisitionRepository = acquisitionRepository;
         this.indicatorsRepository = indicatorsRepository;
@@ -77,6 +82,7 @@ public class AnalysisOrchestrator {
         this.declineRiskClient = declineRiskClient;
         this.remoteCalls = remoteCalls;
         this.messagingProperties = messagingProperties;
+        this.meterRegistry = meterRegistry;
     }
 
     /** Exécution synchrone : appelée par le consommateur RabbitMQ ou par l'exécuteur local. */
@@ -101,6 +107,21 @@ public class AnalysisOrchestrator {
         }
         job.setCompletedAt(Instant.now());
         jobRepository.save(job);
+        recordMetrics(job);
+    }
+
+    /** Métriques Prometheus : analyses terminées par statut et code d'échec, durée d'exécution. */
+    private void recordMetrics(AnalysisJob job) {
+        String status = job.getStatus().name();
+        String failureCode = job.getFailureCode() == null ? "none" : job.getFailureCode();
+        meterRegistry.counter("olivesmart.analysis.jobs", "status", status, "failure_code", failureCode).increment();
+        if (job.getStartedAt() != null) {
+            Timer.builder("olivesmart.analysis.duration")
+                    .description("Durée d'exécution d'une analyse, de RUNNING à la fin")
+                    .tag("status", status)
+                    .register(meterRegistry)
+                    .record(Duration.between(job.getStartedAt(), job.getCompletedAt()));
+        }
     }
 
     private void execute(AnalysisJob job, Map<String, Object> parcelGeometry) {
