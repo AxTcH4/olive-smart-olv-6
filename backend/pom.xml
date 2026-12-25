@@ -16,9 +16,10 @@
         <module>eureka-server</module>
         <module>gateway</module>
         <module>user-service</module>
-        <module>workspace-service</module>
-        <module>zone-service</module>
-        <module>analysis-service</module>
+        <module>change-analysis-service</module>
+        <module>decline-risk-service</module>
+        <module>tree-tracking-service</module>
+        <module>field-inspection-service</module>
     </modules>
 
 </project>
