@@ -7,28 +7,23 @@ spring:
 
   cloud:
     gateway:
-      routes:
-        - id: user-service
-          uri: lb://USER-SERVICE
-          predicates:
-            - Path=/api/users/**
+      server:
+        webflux:
+          routes:
+            - id: user-service
+              uri: lb://USER-SERVICE
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/parcels/**
 
-        - id: workspace-service
-          uri: lb://WORKSPACE-SERVICE
-          predicates:
-            - Path=/api/workspaces/**
-
-        - id: zone-service
-          uri: lb://ZONE-SERVICE
-          predicates:
-            - Path=/api/zones/**
-
-        - id: analysis-service
-          uri: lb://ANALYSIS-SERVICE
-          predicates:
-            - Path=/api/analyses/**
+            - id: tree-tracking-service
+              uri: lb://TREE-TRACKING-SERVICE
+              predicates:
+                - Path=/api/trees/**,/api/acquisitions/**,/api/tracking/**
 
 eureka:
   client:
     service-url:
       defaultZone: http://localhost:8761/eureka/
+
+jwt:
+  secret: ${JWT_SECRET:olivesmart-dev-secret-key-change-me-0123456789}

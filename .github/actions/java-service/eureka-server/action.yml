@@ -1,0 +1,18 @@
+name: Eureka server
+description: Build and test eureka-server.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-java@v6
+      with:
+        distribution: temurin
+        java-version: "25"
+        cache: maven
+        cache-dependency-path: |
+          backend/eureka-server/pom.xml
+
+    - name: Verify eureka-server
+      shell: bash
+      working-directory: backend/eureka-server
+      run: ./mvnw -B verify

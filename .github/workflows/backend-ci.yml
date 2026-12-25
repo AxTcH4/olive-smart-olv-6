@@ -1,0 +1,97 @@
+name: Backend CI
+
+on:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  field-inspection:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Throwaway credentials for this job's ephemeral container only.
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: field_inspection_test_db
+          MYSQL_USER: fi_test
+          MYSQL_PASSWORD: ci-test-password
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      FI_TEST_DB_URL: jdbc:mysql://127.0.0.1:3306/field_inspection_test_db
+      FI_TEST_DB_USERNAME: fi_test
+      FI_TEST_DB_PASSWORD: ci-test-password
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/field-inspection
+
+
+  eureka-server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/eureka-server
+
+  gateway:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/gateway
+
+  user-service:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Throwaway credentials for this job's ephemeral container only.
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: user_db
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/user_db
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ci-root-password
+      JWT_SECRET: ci-only-secret-key-not-for-production-0123456789
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/user-service
+
+  tree-tracking:
+    runs-on: ubuntu-latest
+    services:
+      mysql:
+        image: mysql:8.4
+        env:
+          # Throwaway credentials for this job's ephemeral container only.
+          MYSQL_ROOT_PASSWORD: ci-root-password
+          MYSQL_DATABASE: tree_tracking_db
+        ports:
+          - 3306:3306
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1"
+          --health-interval=5s
+          --health-timeout=5s
+          --health-retries=20
+    env:
+      SPRING_DATASOURCE_URL: jdbc:mysql://127.0.0.1:3306/tree_tracking_db
+      SPRING_DATASOURCE_USERNAME: root
+      SPRING_DATASOURCE_PASSWORD: ci-root-password
+      JWT_SECRET: ci-only-secret-key-not-for-production-0123456789
+    steps:
+      - uses: actions/checkout@v7
+      - uses: ./.github/actions/java-service/tree-tracking
