@@ -1,7 +1,7 @@
 package ma.olivesmart.userservice.presentation.exception;
 
 import ma.olivesmart.contract.ApiResponse;
-import ma.olivesmart.userservice.domain.*;
+import ma.olivesmart.userservice.domain.exception.*;
 import org.springframework.http.HttpStatus;
 import org.springframework.http.HttpStatusCode;
 import org.springframework.http.ResponseEntity;
@@ -34,6 +34,16 @@ public class GlobalExceptionHandler {
     @ExceptionHandler(UserNotFoundException.class)
     public ResponseEntity<ApiResponse<Void>> handleUserNotFound(UserNotFoundException ex) {
         return build(HttpStatus.NOT_FOUND, ex.getMessage(), "USER_NOT_FOUND");
+    }
+
+    @ExceptionHandler(InvalidParcelException.class)
+    public ResponseEntity<ApiResponse<Void>> handleInvalidParcel(InvalidParcelException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), "INVALID_PARCEL");
+    }
+
+    @ExceptionHandler(ParcelNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> handleParcelNotFound(ParcelNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage(), "PARCEL_NOT_FOUND");
     }
 
     @ExceptionHandler(MethodArgumentNotValidException.class)

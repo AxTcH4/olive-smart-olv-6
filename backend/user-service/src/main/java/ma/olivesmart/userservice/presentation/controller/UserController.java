@@ -2,7 +2,7 @@ package ma.olivesmart.userservice.presentation.controller;
 
 import lombok.RequiredArgsConstructor;
 import ma.olivesmart.contract.ApiResponse;
-import ma.olivesmart.userservice.application.UserService;
+import ma.olivesmart.userservice.application.service.UserService;
 import ma.olivesmart.userservice.presentation.dto.UserResponse;
 import org.springframework.http.ResponseEntity;
 import org.springframework.security.core.annotation.AuthenticationPrincipal;

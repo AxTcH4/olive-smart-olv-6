@@ -1,4 +1,4 @@
-package ma.olivesmart.userservice.infrastructure;
+package ma.olivesmart.userservice.infrastructure.security;
 
 import com.nimbusds.jose.jwk.source.ImmutableSecret;
 import org.springframework.beans.factory.annotation.Value;

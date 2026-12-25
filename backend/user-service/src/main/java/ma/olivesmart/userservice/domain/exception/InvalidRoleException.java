@@ -1,4 +1,4 @@
-package ma.olivesmart.userservice.domain;
+package ma.olivesmart.userservice.domain.exception;
 
 public class InvalidRoleException extends RuntimeException {
     public InvalidRoleException() {

@@ -1,6 +1,6 @@
-package ma.olivesmart.userservice.infrastructure;
+package ma.olivesmart.userservice.infrastructure.repository;
 
-import ma.olivesmart.userservice.domain.User;
+import ma.olivesmart.userservice.domain.model.User;
 import org.springframework.data.jpa.repository.JpaRepository;
 
 import java.util.Optional;
