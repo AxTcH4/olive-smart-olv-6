@@ -192,7 +192,7 @@ public class AnalysisOrchestrator {
             return;
         }
         RiskAssessmentDTO riskRequest = new RiskAssessmentDTO(job.getId(), job.getParcelId(),
-                candidates.getLast().acquisitionDate(),
+                candidates.get(candidates.size() - 1).acquisitionDate(),
                 indicators.stream().map(i -> new RiskAssessmentDTO.Indicator(i.getTreeId(), i.getChangeScore(),
                         i.getCrownAreaVariation(), i.getVegetationVariation(), i.getReliable(), i.getQualityStatus())).toList());
         RiskEvaluationResultDTO risk = remoteCalls.data("DECLINE_RISK", () -> declineRiskClient.evaluate(riskRequest));

@@ -22,8 +22,20 @@ dependencies = [
     "prometheus-client==0.27.0",
 ]
 
+# pip install -e ".[test]" (pip) ou uv sync (uv, groupe dev) : installe aussi pytest
+[project.optional-dependencies]
+test = ["pytest==8.4.2"]
+
 [dependency-groups]
 dev = ["pytest==8.4.2"]
+
+[build-system]
+requires = ["setuptools>=69"]
+build-backend = "setuptools.build_meta"
+
+# seul app/ est du code Python ; models/ et storage/ sont des données
+[tool.setuptools.packages.find]
+include = ["app*"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

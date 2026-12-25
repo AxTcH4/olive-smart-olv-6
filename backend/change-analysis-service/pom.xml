@@ -16,7 +16,7 @@
 
     <properties>
         <!-- api-contract est compilé pour Java 25 -->
-        <java.version>25</java.version>
+        <java.version>17</java.version>
         <spring-cloud.version>2026.0.0</spring-cloud.version>
     </properties>
 

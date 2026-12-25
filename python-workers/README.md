@@ -143,8 +143,11 @@ Documentation interactive : `http://localhost:8000/docs`.
 ## Tests
 
 ```bash
-.venv/Scripts/python -m pytest -q
+uv sync                                  # ou : uv pip install -r requirements.txt, ou : pip install -e ".[test]"
+.venv/Scripts/python -m pytest -q        # le python du venv, pas celui du système
 ```
+
+Les trois installations ajoutent pytest. `pip install .` (sans `[test]`) ne l'installe pas.
 
 - `tests/test_api.py` : flux complet sur des images synthétiques, refus d'une image à 10 m, chemin interdit, requête
   invalide, ordre des appels.

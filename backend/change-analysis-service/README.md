@@ -186,7 +186,7 @@ Le service protège ses propres endpoints, en plus de la gateway (Spring Securit
 
 ## Lancer
 
-Prérequis : JDK 25 (`api-contract` est compilé pour Java 25), MySQL, RabbitMQ, Eureka, `python-workers` démarré.
+Prérequis : JDK 17 ou plus (Java 17, comme les autres services et `api-contract`), MySQL, RabbitMQ, Eureka, `python-workers` démarré.
 MySQL et RabbitMQ : `docker compose -f ifra/docker-compose.yaml --env-file .env up -d` (console RabbitMQ sur
 http://localhost:15672).
 
