@@ -1,627 +1,372 @@
-# OliveSmart — Architecture & Fonctionnement
+OLIVESMART
+==========
 
-# NOTE: meni tsaliw 9raya dyal hada siro 9ray technical-handbook/readme.txt
+_Suivre chaque olivier dans le temps, détecter ceux qui dépérissent et envoyer les inspecteurs au bon endroit_
 
-## 1. Présentation du projet
+Aperçu
+------
 
-OliveSmart est une plateforme de surveillance temporelle des oliveraies. Son objectif est de suivre individuellement les oliviers à travers plusieurs acquisitions d'images, de détecter les changements de leur état végétatif et d'identifier les arbres présentant des signes potentiels de dépérissement.
+OliveSmart est une plateforme de suivi temporel des oliviers (sujet OLV-6). À partir d'une image aérienne d'une parcelle,
+elle détecte les couronnes des arbres, donne à chaque arbre une identité stable d'une date à l'autre, mesure l'évolution de
+chaque couronne et désigne les arbres à inspecter sur le terrain. L'inspecteur confirme ensuite l'état réel de l'arbre
+(sain, stressé ou mort) et ce retour est conservé.
 
-Le système repose sur une chaîne de traitement composée de plusieurs étapes :
+La plateforme est composée de microservices Spring Boot, de workers Python pour le traitement d'image et d'une interface
+Next.js, le tout derrière une passerelle d'API unique.
 
-1. Sélection géographique de la parcelle.
-2. Récupération des images satellitaires correspondant à la parcelle et aux dates demandées.
-3. Traitement des images et détection des couronnes.
-4. Identification et suivi des arbres entre différentes acquisitions.
-5. Analyse des changements temporels.
-6. Évaluation du risque de dépérissement.
-7. Inspection sur le terrain et validation humaine.
+Pourquoi OliveSmart ?
+---------------------
 
-**Principe fondamental :** le système doit suivre le même arbre physique à travers plusieurs acquisitions, et non simplement comparer deux images d'une parcelle.
+Le projet aide à repérer tôt les oliviers en difficulté, sans parcourir toute la parcelle à pied. Ses fonctions principales :
+
+### Import d'une parcelle à partir d'une image
+
+L'utilisateur dépose une image de drone (GeoTIFF, ou JPEG avec position GPS). L'emprise de l'image devient la parcelle.
+
+### Détection des couronnes
+
+Un modèle YOLO11n (ONNX), entraîné sur le jeu de données OliveTreeCrownsDb, détecte les couronnes sur les images à très haute
+résolution. Un détecteur OpenCV prend le relais pour des images de 0,3 à 0,7 m par pixel.
+
+### Suivi arbre par arbre
+
+Tree Tracking rattache les observations de chaque date au même arbre et conserve l'historique complet de ses couronnes.
+
+### Risque de dépérissement
+
+Decline Risk calcule un score à partir des indicateurs de changement et propose les arbres qui nécessitent une inspection.
+
+### Inspection de terrain
+
+Les missions d'inspection et les observations de l'inspecteur sont enregistrées par Field Inspection et relues dans l'application.
+
+### Une seule porte d'entrée
+
+La passerelle (Gateway) authentifie chaque appel par jeton JWT et route vers le bon service, découvert par Eureka.
+
+Construit avec
+--------------
+
+![Spring Boot](https://img.shields.io/badge/Spring_Boot-6DB33F?style=for-the-badge&logo=springboot&logoColor=white)
+![Java](https://img.shields.io/badge/Java-ED8B00?style=for-the-badge&logo=openjdk&logoColor=white)
+![Spring Cloud](https://img.shields.io/badge/Spring_Cloud-6DB33F?style=for-the-badge&logo=spring&logoColor=white)
+![MySQL](https://img.shields.io/badge/MySQL-4479A1?style=for-the-badge&logo=mysql&logoColor=white)
+![Next.js](https://img.shields.io/badge/Next.js-000000?style=for-the-badge&logo=nextdotjs&logoColor=white)
+![React](https://img.shields.io/badge/React-20232A?style=for-the-badge&logo=react&logoColor=61DAFB)
+![TypeScript](https://img.shields.io/badge/TypeScript-3178C6?style=for-the-badge&logo=typescript&logoColor=white)
+![Tailwind CSS](https://img.shields.io/badge/Tailwind_CSS-06B6D4?style=for-the-badge&logo=tailwindcss&logoColor=white)
+![Leaflet](https://img.shields.io/badge/Leaflet-199900?style=for-the-badge&logo=leaflet&logoColor=white)
+![Python](https://img.shields.io/badge/Python-3776AB?style=for-the-badge&logo=python&logoColor=white)
+![FastAPI](https://img.shields.io/badge/FastAPI-009688?style=for-the-badge&logo=fastapi&logoColor=white)
+![ONNX](https://img.shields.io/badge/ONNX_Runtime-005CED?style=for-the-badge&logo=onnx&logoColor=white)
+![OpenCV](https://img.shields.io/badge/OpenCV-5C3EE8?style=for-the-badge&logo=opencv&logoColor=white)
+![Docker](https://img.shields.io/badge/Docker-2496ED?style=for-the-badge&logo=docker&logoColor=white)
+
+Architecture logicielle
+-----------------------
+
+```mermaid
+flowchart LR
+    UI[Interface Next.js] -->|JWT| GW[Gateway :8080]
+    GW --> US[User Service :8081]
+    GW --> CA[Change Analysis :8082]
+    GW --> TT[Tree Tracking :8086]
+    GW --> DR[Decline Risk :8084]
+    GW --> FI[Field Inspection :8085]
+    CA -->|images, détection| PW[Workers Python :8000]
+    CA -->|observations| TT
+    CA -->|indicateurs| DR
+    DR -->|arbres| TT
+    FI -->|arbres| TT
+    FI -->|candidats| DR
+    EU[(Eureka :8761)] -.-> GW
+    US --- DB1[(MySQL)]
+    TT --- DB2[(MySQL)]
+    CA --- DB3[(MySQL)]
+    DR --- DB4[(MySQL)]
+    FI --- DB5[(MySQL)]
+```
+
+| Composant | Rôle |
+|---|---|
+| Gateway | Point d'entrée unique, validation du jeton JWT, CORS, routage |
+| User Service | Comptes, connexion, parcelles (géométrie GeoJSON) |
+| Change Analysis | Orchestre une analyse : images, détection, suivi, comparaison, risque |
+| Tree Tracking | Identité stable des arbres, observations et instantanés par date |
+| Decline Risk | Évaluation du risque et liste des arbres à inspecter |
+| Field Inspection | Missions d'inspection et observations de terrain |
+| Workers Python | Détection des couronnes (YOLO / OpenCV) et comparaison entre dates (Siamese) |
+
+Chaque service possède sa base MySQL. Les identifiants venant d'un autre service sont de simples références, sans clé étrangère
+entre services.
+
+Table des matières
+------------------
+
+- [Aperçu](#aperçu)
+- [Architecture logicielle](#architecture-logicielle)
+- [Documentation de l'API](#documentation-de-lapi)
+- [Pour commencer](#pour-commencer)
+  - [Prérequis](#prérequis)
+  - [Installation](#installation)
+- [Utilisation](#utilisation)
+- [Résultats de détection et limites](#résultats-de-détection-et-limites)
+- [Contribuer](#contribuer)
+- [Contact](#contact)
+- [Licence](#licence)
 
 ---
 
-## 2. Architecture globale
+Documentation de l'API
+----------------------
 
-### 2.1. Diagramme du workflow
+Tous les appels de l'interface passent par la passerelle (`http://localhost:8080`) avec l'en-tête `Authorization: Bearer <jeton>`,
+sauf l'inscription et la connexion.
 
-```text
-                       UTILISATEUR
-                            |
-                            v
-                  Interface cartographique
-                    (Leaflet envisagé)
-                            |
-                            v
-                   Dessin de la parcelle
-                       (GeoJSON)
-                            |
-                            v
-                  +-------------------+
-                  |  PARCEL MANAGEMENT|
-                  |  Enregistrement  |
-                  |  de la géométrie  |
-                  +-------------------+
-                            |
-                            | parcelId
-                            | + Polygon GeoJSON
-                            v
-                  Déclenchement d'un job
-                  (parcelId, dateFrom,
-                        dateTo)
-                            |
-                            v
-                  +-------------------+
-                  | IMAGERY RETRIEVAL |
-                  |  Copernicus /     |
-                  |  Sentinel-2       |
-                  +-------------------+
-                            |
-                            | Images + métadonnées
-                            v
-                  +-------------------+
-                  | IMAGE PROCESSING  |
-                  |     WORKER        |
-                  |     (OpenCV)       |
-                  +-------------------+
-                            |
-                            | Acquisitions
-                            | + Observations
-                            v
-                  +-------------------+
-                  |   TREE TRACKING   |
-                  |     SERVICE       |
-                  +-------------------+
-                            |
-                            | Arbres identifiés
-                            | + Snapshots
-                            | + Correspondances
-                            v
-                  +-------------------+
-                  |   CHANGE ANALYSIS |
-                  |     SERVICE       |
-                  +-------------------+
-                            |
-                            | Appel HTTP
-                            v
-                  +-------------------+
-                  | CHANGE DETECTION  |
-                  |     WORKER        |
-                  |  (Python / ML)    |
-                  +-------------------+
-                            |
-                            | ChangeIndicators
-                            v
-                  +-------------------+
-                  |   DECLINE RISK    |
-                  |     SERVICE       |
-                  +-------------------+
-                            |
-                            | RiskAnalysis
-                            v
-                  +-------------------+
-                  | FIELD INSPECTION  |
-                  |     SERVICE       |
-                  +-------------------+
-                            |
-                            | Missions d'inspection
-                            | Photos + Confirmations
-                            v
-                  +-------------------+
-                  |   DATASET SERVICE |
-                  +-------------------+
-                            |
-                            | Labels validés
-                            | Feedback
-                            v
-                      Amélioration
-                       des modèles
-```
+| Méthode | Chemin | Description |
+|---|---|---|
+| POST | `/api/auth/register`, `/api/auth/login` | Création de compte, connexion (jeton JWT) |
+| GET | `/api/users/me` | Profil de l'utilisateur connecté |
+| GET, POST, PUT | `/api/parcels`, `/api/parcels/{id}` | Parcelles (géométrie Polygon GeoJSON) |
+| POST | `/api/tree-changes/imagery` | Dépôt d'une image (multipart : `file`, `acquisitionDate`, `gsdCm`), renvoie l'emprise |
+| POST, GET | `/api/tree-changes/jobs`, `/api/tree-changes/jobs/{id}` | Lancement et suivi d'une analyse |
+| GET | `/api/tree-changes/jobs/{id}/results` | Indicateurs de changement par arbre |
+| GET | `/api/parcels/{id}/trees`, `/api/trees/{id}` | Arbres suivis d'une parcelle, détail d'un arbre |
+| GET | `/api/trees/{id}/snapshots` | Historique des couronnes d'un arbre |
+| GET | `/api/trees/{id}/risk-assessments` | Évaluations de risque d'un arbre |
+| GET | `/api/inspections/candidates` | Arbres à inspecter |
+| POST, GET | `/api/inspection-missions`, `/api/inspection-missions/{id}` | Missions d'inspection |
+| POST, GET | `/api/inspections`, `/api/trees/{id}/inspections` | Observations de terrain |
+| GET | `/api/reference-data/inspections` | Données de référence (inspections confirmées) |
 
-Les différents composants ont des responsabilités distinctes. Les services Spring Boot gèrent la logique métier, tandis que les workers Python exécutent les traitements informatiques et les calculs liés aux images et aux modèles.
+Chaque service est documenté avec Swagger UI (springdoc-openapi, OpenAPI 3.1) pour comprendre et tester les endpoints depuis le navigateur.
+
+**URL Swagger** (ports par défaut, un par service) :
+
+| Service | Swagger UI | Document OpenAPI |
+|---|---|---|
+| User Service | `http://localhost:8081/swagger-ui/index.html` | `http://localhost:8081/v3/api-docs` |
+| Change Analysis | `http://localhost:8082/swagger-ui/index.html` | `http://localhost:8082/v3/api-docs` |
+| Decline Risk | `http://localhost:8084/swagger-ui/index.html` | `http://localhost:8084/v3/api-docs` |
+| Field Inspection | `http://localhost:8085/swagger-ui/index.html` | `http://localhost:8085/v3/api-docs` |
+| Tree Tracking | `http://localhost:8086/swagger-ui/index.html` | `http://localhost:8086/v3/api-docs` |
+| Workers Python | `http://localhost:8000/docs` | `http://localhost:8000/openapi.json` |
+
+Les pages Swagger sont accessibles sans jeton. L'exécution d'un endpoint protégé (User Service, Field Inspection) exige le jeton JWT,
+que l'interface Swagger n'est pas configurée pour envoyer : pour ces appels, utiliser la passerelle avec `curl` ou l'application.
+
+### Écrans d'exemple
+
+#### Swagger Change Analysis : vue d'ensemble des endpoints
+
+![Swagger Change Analysis](screenshots/13-swagger-change-analysis.png)
+
+#### Modèles et schémas : structure des données de chaque endpoint
+
+![Schémas Change Analysis](screenshots/18-swagger-schemas.png)
+
+#### Autres services
+
+![Swagger Tree Tracking](screenshots/14-swagger-tree-tracking.png)
+
+![Swagger Decline Risk](screenshots/15-swagger-decline-risk.png)
+
+![Swagger Field Inspection](screenshots/16-swagger-field-inspection.png)
+
+![Swagger User Service](screenshots/17-swagger-user-service.png)
 
 ---
 
-## 3. Sélection de la parcelle et récupération des images
+Pour commencer
+--------------
 
-Cette étape constitue le point d'entrée géographique du système.
+### Prérequis
 
-Avant de lancer une analyse, l'utilisateur doit pouvoir sélectionner la parcelle agricole qu'il souhaite surveiller.
+- **Java** 17 ou plus (testé avec Temurin 25)
+- **Maven** (wrapper `./mvnw` fourni dans chaque service)
+- **Node.js** 20 ou plus (testé avec 22) et **npm**
+- **Python** 3.12 ou plus pour les workers
+- **Docker** pour MySQL
+- **Git**
 
-### 3.1. Interface cartographique — Frontend
+### Installation
 
-L'application propose une carte interactive permettant à l'utilisateur de :
+1. **Cloner le dépôt**
 
-- Visualiser une zone géographique.
-- Se déplacer et zoomer sur la carte.
-- Dessiner le contour d'une parcelle.
-- Modifier ou supprimer le contour dessiné.
-- Enregistrer la parcelle.
+   ```bash
+   git clone https://github.com/AxTcH4/olive-smart-olv-6
+   cd olive-smart-olv-6
+   git checkout integration
+   ```
 
-**Technologie envisagée : Leaflet.**
+2. **Préparer la configuration** : les services lisent des variables d'environnement (liste dans `.env.example`). Il faut au minimum
+   un mot de passe MySQL et un secret JWT d'au moins 32 caractères, identique pour tous les services. Aucun secret n'est stocké
+   dans le dépôt.
 
-Leaflet est notre candidat privilégié pour l'affichage et l'interaction avec la carte. Une extension comme Leaflet-Geoman peut être utilisée pour dessiner et modifier les polygones.
+3. **Compiler les services Java** (un par un)
 
-Le choix définitif de la bibliothèque cartographique reste ouvert.
+   ```bash
+   cd backend/<service> && ./mvnw -DskipTests package
+   ```
 
-Le fond cartographique permet à l'utilisateur de repérer visuellement sa parcelle. Il est distinct des images satellitaires qui seront utilisées par les traitements d'analyse.
+   Services : `eureka-server`, `user-service`, `tree-tracking-service`, `decline-risk-service`, `field-inspection-service`,
+   `change-analysis-service`, `gateway`.
 
-### 3.2. Géométrie de la parcelle — GeoJSON
+4. **Installer les workers Python**
 
-Lorsque l'utilisateur dessine une parcelle, le frontend récupère sa géométrie sous forme de coordonnées géographiques.
+   ```bash
+   cd python-workers
+   python3 -m venv .venv && . .venv/bin/activate
+   pip install -r requirements.txt
+   ```
 
-**GeoJSON est le format retenu pour représenter et échanger la géométrie des parcelles.**
+5. **Installer le frontend**
 
-Exemple :
-
-```json
-{
-  "type": "Polygon",
-  "coordinates": [
-    [
-      [-9.6120, 31.6290],
-      [-9.6100, 31.6290],
-      [-9.6100, 31.6270],
-      [-9.6120, 31.6270],
-      [-9.6120, 31.6290]
-    ]
-  ]
-}
-```
-
-Ces coordonnées sont illustratives et ne représentent pas une parcelle réelle.
-
-Quelques règles importantes :
-
-- GeoJSON utilise l'ordre `[longitude, latitude]`.
-- Le premier point du polygone doit être répété à la fin pour fermer la géométrie.
-- Le système de coordonnées standard de GeoJSON est WGS 84 (EPSG:4326).
-
-Le frontend transmet cette géométrie au backend lors de la création de la parcelle.
-
-Le backend conserve notamment :
-
-- L'identifiant `parcelId`.
-- Les informations descriptives de la parcelle.
-- Sa géométrie géographique.
-
-**Important :** le `parcelId` identifie la parcelle dans notre application. Le GeoJSON décrit sa position et ses limites géographiques. Les deux informations sont nécessaires pour retrouver les images correspondant à cette parcelle.
-
-### 3.3. Récupération des images satellitaires — Sentinel-2
-
-**Source d'imagerie retenue initialement : Sentinel-2.**
-
-Nous prévoyons d'utiliser le Copernicus Data Space Ecosystem pour accéder aux images Sentinel-2.
-
-Le système doit rechercher les images satellitaires couvrant la géométrie de la parcelle, en fonction de la période demandée.
-
-Deux capacités sont particulièrement utiles :
-
-| API | Responsabilité |
-| --- | --- |
-| STAC / Catalogue | Rechercher les acquisitions disponibles pour une zone et une période données |
-| Sentinel Hub Process API | Récupérer des images correspondant à une zone géographique et à des paramètres de traitement |
-
-Le système transmet notamment :
-
-- La géométrie de la parcelle (GeoJSON).
-- La date de début.
-- La date de fin.
-- Des critères de sélection, comme la couverture nuageuse.
-
-Le catalogue permet d'identifier les acquisitions disponibles. Les images retenues sont ensuite récupérées pour alimenter le traitement.
-
-Le système doit conserver les métadonnées des acquisitions, notamment leur date et leur source.
-
-**Point de vigilance :** Sentinel-2 possède une résolution spatiale de 10 mètres pour ses principales bandes visibles et proche infrarouge. Cette résolution est intéressante pour le suivi de la végétation, mais son adéquation avec la détection et le suivi individuel des oliviers doit être vérifiée expérimentalement.
-
-Si la résolution s'avère insuffisante pour distinguer certaines couronnes individuelles, nous devrons étudier les possibilités d'obtenir des images à plus haute résolution.
+   ```bash
+   cd frontend/olivesmart-client
+   npm install
+   cp .env.example .env.local
+   ```
 
 ---
 
-## 4. Description des composants de traitement
+Utilisation
+-----------
 
-### 4.1. Image Processing Worker — Python / OpenCV
+Démarrer d'abord MySQL, puis Eureka, les services métier et la passerelle, enfin le worker et l'interface.
 
-**Objectif :** transformer les images des acquisitions en observations exploitables par le backend.
+1. **MySQL**
 
-Responsabilités :
+   ```bash
+   docker run -d --name olivesmart-mysql -p 127.0.0.1:3306:3306 -e MYSQL_ROOT_PASSWORD=<mot de passe> mysql:8.4
+   ```
 
-- Récupérer les images préparées pour la parcelle et la période demandée.
-- Traiter les images.
-- Détecter et segmenter les couronnes des oliviers.
-- Extraire les observations individuelles.
-- Récupérer les coordonnées géographiques et les caractéristiques nécessaires.
+2. **Services Java** : lancer chaque jar avec `JWT_SECRET`, le mot de passe de base et l'adresse d'Eureka
+   (`EUREKA_URL=http://localhost:8761/eureka/`). Les ports par défaut sont Eureka 8761, User 8081, Change Analysis 8082,
+   Decline Risk 8084, Field Inspection 8085, Tree Tracking 8086 et Gateway 8080. Les bases sont créées au premier
+   démarrage. Decline Risk et Change Analysis se lancent avec `MESSAGING_ENABLED=false` (RabbitMQ n'est pas nécessaire).
 
-**Sortie :** une collection d'acquisitions contenant les observations détectées.
+   ```bash
+   java -jar backend/<service>/target/<service>-0.0.1-SNAPSHOT.jar
+   ```
 
-Modèle conceptuel :
+3. **Worker Python**
 
-```java
-class Acquisition {
-    Long id;
-    LocalDate acquisitionDate;
-    List<TreeObservation> observations;
-}
+   ```bash
+   cd python-workers
+   OLIVESMART_STORAGE_DIR=./storage uvicorn app.main:app --port 8000
+   ```
 
-class TreeObservation {
-    Long id;
+   Change Analysis le joint par `WORKERS_URL` (défaut `http://localhost:8000`).
 
-    // Coordonnées géographiques
-    // Polygone de la couronne
-    // Centroïde
-    // Surface de la couronne
-    // Indices de végétation disponibles
-}
+4. **Interface**
+
+   ```bash
+   cd frontend/olivesmart-client
+   npm run dev
+   ```
+
+**Accéder à l'application**
+
+- Interface : `http://localhost:3000`
+- Passerelle : `http://localhost:8080`
+- Workers (Swagger) : `http://localhost:8000/docs`
+
+Le fichier `ifra/docker-compose.yaml` décrit aussi une pile Docker Compose des services Java (voir l'en-tête du fichier). Nous ne
+l'avons pas revalidée avec les derniers jars : le démarrage ci-dessus est celui que nous avons exécuté.
+
+**Créer un compte** : l'interface n'a pas de page d'inscription, le compte se crée par l'API.
+
+```bash
+curl -X POST http://localhost:8080/api/auth/register -H "Content-Type: application/json" \
+  -d '{"email":"inspecteur@exemple.ma","password":"<mot de passe>","fullName":"Inspecteur Demo","role":"INSPECTOR"}'
 ```
 
-Une `TreeObservation` représente un arbre détecté dans une acquisition précise.
-
-À ce stade, le système ne sait pas encore si cet arbre correspond à un arbre déjà observé dans une acquisition précédente.
-
-**Remarque :** ce premier worker constitue une proposition d'architecture pour répondre au besoin de détection initiale des couronnes. OpenCV est la technologie retenue à ce stade ; la méthode précise de détection et de segmentation reste à définir.
-
-### 4.2. Tree Tracking Service — Spring Boot
-
-**Objectif :** identifier les mêmes arbres entre différentes acquisitions et maintenir leur identité dans le temps.
-
-C'est une étape fondamentale du système.
-
-Responsabilités :
-
-- Comparer les observations de différentes acquisitions.
-- Rechercher les arbres candidats à partir de leur proximité spatiale.
-- Calculer les distances entre centroïdes.
-- Calculer le Crown IoU (Intersection over Union) entre les polygones des couronnes.
-- Construire une matrice de correspondance contenant les scores des candidats.
-- Sélectionner les correspondances les plus pertinentes.
-- Gérer les observations non appariées, les doublons, les fusions et les divisions.
-- Attribuer et conserver un identifiant stable `tree_id`.
-
-**Principe du matching :**
-
-```text
-Observation A (Acquisition 1)
-             |
-             v
-     Recherche spatiale
-       des candidats
-             |
-             v
-    Calcul des métriques
-       pour chaque candidat
-             |
-             v
-    Calcul du matching score
-             |
-             v
-    Matrice de correspondance
-             |
-             v
-    Sélection des associations
-       les plus cohérentes
-             |
-             v
-    Validation de la correspondance
-             |
-             v
-       Réutilisation du
-          tree_id
-```
+### Parcours de l'application
 
-La matrice de correspondance permet de comparer globalement les candidats entre deux acquisitions. Elle constitue une structure intermédiaire du processus de matching.
+**1. Connexion**
 
-Les distances et les scores IoU sont des indicateurs de correspondance, pas des preuves absolues d'identité.
-
-Modèle conceptuel :
+![Connexion](screenshots/01-connexion.png)
 
-```java
-class TreeSnapshot {
-    Long id;
-    Long acquisitionId;
-    TreeObservation observation;
-}
+**2. Liste des parcelles**
 
-class TreeCorrespondence {
-    Long id;
-    Long snapshotFromId;
-    Long snapshotToId;
+![Parcelles](screenshots/02-parcelles.png)
 
-    Double distance;
-    Double crownIoU;
-    Double matchingScore;
-}
+**3. Importer une parcelle** : l'utilisateur dépose une image de drone, son emprise devient la parcelle.
 
-class Tree {
-    Long id; // Identifiant stable : tree_id
+![Importer une parcelle](screenshots/03-importer-parcelle.png)
 
-    List<TreeSnapshot> snapshots;
-    List<TreeCorrespondence> correspondences;
+**4. Parcelle, carte et arbres détectés** : après « Lancer une analyse », les couronnes détectées par YOLO sont suivies et affichées.
 
-    // Position représentative de l'arbre
-}
-```
+![Carte et arbres](screenshots/04-parcelle-carte-arbres.png)
 
-**Concepts importants :**
+**5. Suivi des arbres**
 
-- `TreeObservation` : détection d'un arbre dans une acquisition.
-- `TreeSnapshot` : observation associée à un arbre suivi.
-- `TreeCorrespondence` : relation entre deux snapshots.
-- `Tree` : identité physique stable de l'olivier à travers le temps.
+![Suivi des arbres](screenshots/05-arbres.png)
 
-Un même `Tree` peut donc posséder plusieurs snapshots correspondant à différentes dates d'acquisition.
+**6. Analyses temporelles**
 
-### 4.3. Change Analysis Service — Spring Boot
+![Analyses](screenshots/06-analyses.png)
 
-**Objectif :** mesurer les changements observés pour chaque arbre suivi.
+![Détail d'une analyse](screenshots/07-analyse-detail.png)
 
-Ce service orchestre les traitements temporels et communique avec le deuxième worker Python.
+**7. Niveaux de risque**
 
-Responsabilités :
+![Risques](screenshots/08-risques.png)
 
-- Récupérer les arbres suivis et leurs snapshots.
-- Préparer les données nécessaires à l'analyse.
-- Transmettre les données au Change Detection Worker.
-- Récupérer les résultats des traitements.
-- Organiser les indicateurs de changement par `tree_id`.
+**8. Inspection de terrain** : candidats, missions, observations.
 
-**Sortie :** des indicateurs de changement pour chaque arbre.
+![Candidats à l'inspection](screenshots/09-candidats-inspection.png)
 
-Modèle conceptuel :
+![Missions](screenshots/10-missions.png)
 
-```java
-class ChangeIndicators {
-    Long id;
-    Long treeId;
+![Créer une mission](screenshots/11-mission-creer.png)
 
-    // Variation de la couronne
-    // Variation des indices de végétation
-    // Résultats des modèles
-    // Autres indicateurs temporels
-}
-```
-
-Les traitements peuvent notamment inclure :
-
-- L'enregistrement géométrique des orthomosaïques.
-- La comparaison des couronnes.
-- La détection des changements de végétation.
-- L'analyse des changements temporels.
-
-### 4.4. Change Detection Worker — Python / FastAPI
-
-**Objectif :** exécuter les traitements informatiques nécessaires à l'analyse temporelle.
-
-Ce worker est appelé par le Change Analysis Service.
-
-Technologies envisagées :
-
-- Python
-- FastAPI
-- OpenCV
-- PyTorch
-- Ruptures
-- ONNX
-
-Approches algorithmiques prévues dans le sujet :
-
-| Approche | Utilisation |
-| --- | --- |
-| NDVI / variation des couronnes | Baseline explicable |
-| CUSUM / Change Point Detection | Détection de ruptures temporelles |
-| Isolation Forest | Détection d'anomalies |
-| Siamese CNN | Comparaison de deux acquisitions |
-| Temporal Autoencoder / TCN | Analyse de séquences temporelles |
-
-Les modèles et méthodes seront comparés selon les données disponibles et les résultats expérimentaux.
-
-### 4.5. Decline Risk Service — Spring Boot
-
-**Objectif :** transformer les indicateurs de changement en une évaluation du risque de dépérissement.
-
-Ce service ne réalise pas directement l'analyse des images. Il exploite les résultats fournis par le Change Analysis Service.
-
-Responsabilités :
-
-- Calculer un score de dépérissement pour chaque arbre.
-- Appliquer des seuils de classification.
-- Appliquer des règles de persistance pour éviter les alertes ponctuelles.
-- Prendre en compte les variations saisonnières.
-- Maintenir l'historique des évaluations.
-- Identifier les arbres nécessitant une inspection sur le terrain.
-- Prioriser les arbres selon leur niveau de risque.
-
-Modèle conceptuel :
-
-```java
-enum RiskStatus {
-    LOW_RISK,
-    MODERATE_RISK,
-    HIGH_RISK,
-    INSPECTION_REQUIRED
-}
-
-class RiskChronologyEntry {
-    LocalDate analysisDate;
-    Double declineScore;
-    RiskStatus status;
-}
-
-class RiskAnalysis {
-    Long id;
-    Long treeId;
-
-    Double declineScore;
-    RiskStatus status;
-
-    List<RiskChronologyEntry> declineChronology;
-}
-```
-
-La chronologie permet de conserver l'évolution du risque d'un même arbre au fil des analyses.
-
-**Attention :** un statut de risque élevé ne signifie pas que l'arbre est définitivement mort ou malade. Il signifie qu'une inspection humaine peut être nécessaire.
-
-### 4.6. Field Inspection Service — Spring Boot
-
-**Objectif :** organiser les inspections sur le terrain et collecter les confirmations humaines.
-
-Responsabilités :
-
-- Récupérer les arbres nécessitant une inspection.
-- Constituer une liste « Arbres à inspecter ».
-- Organiser les missions d'inspection.
-- Fournir la position des arbres.
-- Organiser un itinéraire de visite.
-- Enregistrer les photos prises sur le terrain.
-- Enregistrer la condition confirmée par l'inspecteur.
-- Conserver l'historique des inspections et des décisions.
-- Transmettre les labels validés au Dataset Service.
-
-Modèle conceptuel :
-
-```java
-enum TreeCondition {
-    SAIN,
-    STRESSE,
-    MORT
-}
-
-class TreeInspection {
-    Long id;
-
-    Long treeId;
-    Long riskAnalysisId;
-
-    TreeCondition confirmedCondition;
-
-    String photoUrl;
-}
-```
-
-`confirmedCondition` est renseigné après l'inspection humaine.
-
-Il faut distinguer deux notions :
-
-- `RiskStatus` : évaluation automatique du risque.
-- `TreeCondition` : état confirmé par l'inspecteur.
-
-Un arbre peut donc avoir un statut `HIGH_RISK` avant inspection, puis être confirmé `SAIN`, `STRESSE` ou `MORT`.
-
-Les inspections successives d'un même arbre doivent être conservées afin de préserver l'historique des décisions.
-
-### 4.7. Dataset Service
-
-**Objectif :** centraliser les labels et les retours provenant des inspections de terrain afin d'améliorer les données et les modèles.
-
-Responsabilités :
-
-- Recevoir les confirmations des inspecteurs.
-- Conserver les labels validés.
-- Associer les résultats aux arbres et aux acquisitions concernés.
-- Préparer les données pour les futures expérimentations et améliorations des modèles.
-
-Le retour du terrain permet de disposer de données de référence plus fiables pour l'évaluation des algorithmes.
+![Enregistrer une inspection](screenshots/12-inspection-creer.png)
 
 ---
 
-## 5. Flux de données global
+Résultats de détection et limites
+---------------------------------
 
-| Étape | Composant | Entrée | Sortie |
-| --- | --- | --- | --- |
-| 1 | Interface cartographique | Interaction utilisateur | Géométrie GeoJSON |
-| 2 | Gestion des parcelles | Géométrie GeoJSON | parcelId + géométrie persistée |
-| 3 | Imagery Retrieval | Géométrie + période | Images Sentinel-2 et métadonnées |
-| 4 | Image Processing Worker | Images des acquisitions | Acquisitions et observations |
-| 5 | Tree Tracking Service | Observations | Arbres suivis et correspondances |
-| 6 | Change Analysis Service | Arbres et snapshots | Indicateurs de changement |
-| 7 | Change Detection Worker | Données temporelles | Résultats des modèles |
-| 8 | Decline Risk Service | ChangeIndicators | RiskAnalysis |
-| 9 | Field Inspection Service | Arbres à risque | Missions et inspections |
-| 10 | Dataset Service | Labels validés | Données de référence |
+**Détection mesurée.** Sur une photo de drone de la base OliveTreeCrownsDb (Meknès, 5472 × 3648 px, environ 1,7 cm par pixel),
+le détecteur YOLO11n a trouvé 145 couronnes. Comparées aux 131 boîtes annotées à la main, 128 correspondent
+(IoU ≥ 0,5) : précision 0,88, rappel 0,98, F1 0,93. Cette photo a pu faire partie des données d'entraînement : la fiche du
+modèle annonce plutôt un F1 de 0,82 sur son jeu de test. Le géoréférencement d'un JPEG suppose une prise de vue verticale et la
+taille de pixel saisie par l'utilisateur.
 
----
+**Ce qui n'est pas réel dans la démonstration**
 
-## 6. Quelques principes architecturaux
+- **Imagerie satellite.** Le cahier des charges retient Sentinel-2 comme source initiale et demande d'évaluer sa résolution. À
+  10 m par pixel, une couronne d'olivier (3 à 6 m) est plus petite qu'un pixel : le worker refuse ces images
+  (`INCOMPATIBLE_RESOLUTION`). Le projet fonctionne donc avec des images fournies par l'utilisateur. La recherche Sentinel-2 est
+  codée, mais nous ne l'avons pas testée de bout en bout (identifiants Copernicus non disponibles).
+- **Comparaison entre dates.** Le modèle Siamese ne traite que des images à 0,5 m par pixel. Sur des images de drone, il
+  ignore tous les arbres (`OUT_OF_MODEL_DOMAIN`) : l'analyse détecte et suit les arbres, mais ne produit pas d'indicateur de changement.
+- **Scores de risque de la démonstration.** Ils sont simulés (indicateurs de changement injectés pour des arbres réellement
+  détectés). Le calcul du risque et la liste des candidats sont réels, mais les indicateurs d'entrée ne viennent pas d'une
+  mesure.
+- **Une image par parcelle.** Importer une seconde image crée une seconde parcelle.
+- **Missions.** Le service n'a pas de point d'accès « lister les missions » (absent du cahier des charges) : l'interface retient
+  dans le navigateur les missions qu'elle a créées.
 
-### Géométrie des parcelles
+Contribuer
+----------
 
-Une parcelle ne doit pas être représentée uniquement par un identifiant.
+Les contributions sont bienvenues :
 
-Le système doit conserver sa géométrie géographique afin de pouvoir retrouver les images couvrant exactement la zone demandée.
+1. Forker le dépôt
+2. Créer une branche de fonctionnalité (`git checkout -b feature/ma-fonctionnalite`)
+3. Valider les changements (`git commit -m "feat: ..."`)
+4. Pousser la branche (`git push origin feature/ma-fonctionnalite`)
+5. Ouvrir une Pull Request
 
-GeoJSON constitue le format retenu pour l'échange de géométrie entre le frontend et le backend.
+Contact
+=======
 
-### Gestion des acquisitions
+Équipe OLV-6 :
 
-Une parcelle peut posséder plusieurs acquisitions à différentes dates.
+- axtch4 : https://github.com/AxTcH4
+- salmanazih : https://github.com/salmanazih
+- Yagashirag77 : https://github.com/Yagashirag77
 
-Le système doit conserver les métadonnées nécessaires pour identifier et retrouver chaque acquisition, notamment sa date, sa source et sa référence de stockage.
-
-### Identité stable des arbres
-
-Le `tree_id` représente l'identité physique d'un olivier.
-
-Il doit rester identique à travers les acquisitions successives tant que le système considère qu'il s'agit du même arbre.
-
-### Séparation des responsabilités
-
-Chaque composant possède une responsabilité précise :
-
-- L'interface cartographique permet de sélectionner la zone à analyser.
-- Le module de récupération d'images recherche les acquisitions correspondantes.
-- La détection identifie les couronnes visibles.
-- Le tracking identifie les arbres entre acquisitions.
-- Change Analysis mesure les changements.
-- Decline Risk évalue le risque.
-- Field Inspection organise et enregistre la validation humaine.
-- Dataset Service centralise les retours terrain.
-
-### Communication entre microservices
-
-Les microservices Spring Boot communiquent à travers des contrats d'API et des DTOs.
-
-Ils ne doivent pas dépendre directement des entités internes ou des bases de données des autres services.
-
-Les workers Python exposent leurs capacités à travers FastAPI.
-
-### Validation humaine
-
-Les résultats de l'analyse automatique sont des candidats à l'inspection, et non des diagnostics définitifs.
-
-La confirmation terrain reste une étape essentielle du système.
-
----
-
-## 7. Points restant à définir
-
-Cette architecture représente notre conception fonctionnelle actuelle. Plusieurs choix techniques devront être étudiés et validés pendant le développement :
-
-1. Bibliothèque cartographique définitive (Leaflet ou alternative).
-2. API et stratégie précises de récupération des images Sentinel-2.
-3. Résolution spatiale nécessaire pour détecter et suivre individuellement les oliviers.
-4. Méthode précise de détection et de segmentation des couronnes à implémenter avec OpenCV.
-5. Méthode exacte de calcul du matching score.
-6. Algorithme d'affectation et gestion des fusions/divisions.
-7. Seuils de classification et règles de persistance.
-8. Communication et orchestration des différents composants.
-9. Gestion des acquisitions, des images et du stockage des résultats.
-
-Les structures Java présentées dans ce document sont des modèles conceptuels destinés à expliquer le fonctionnement et les échanges de données. Elles ne constituent pas encore les contrats définitifs des API ni les entités JPA finales.
-
----
-
-## 8. Objectif final
-
-À partir des images Sentinel-2 d'une parcelle prises à différentes dates, OliveSmart doit être capable de :
-
-- Sélectionner et enregistrer une parcelle géographique.
-- Récupérer les images satellitaires correspondant à cette parcelle.
-- Identifier individuellement les oliviers.
-- Maintenir leur identité dans le temps.
-- Mesurer l'évolution de leurs couronnes et de leur vigueur.
-- Détecter les signes potentiels de dépérissement.
-- Prioriser les arbres nécessitant une inspection.
-- Collecter les confirmations humaines.
-- Améliorer progressivement les modèles grâce aux données terrain.
-
-**Le cœur du projet est donc le suivi temporel individuel des oliviers, associé à une détection du dépérissement et à une validation humaine sur le terrain.**
