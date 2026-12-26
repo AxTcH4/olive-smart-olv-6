@@ -27,6 +27,26 @@ public class GlobalExceptionHandler {
         return build(HttpStatus.NOT_FOUND, ex.getMessage(), "TREE_NOT_FOUND");
     }
 
+    @ExceptionHandler(AcquisitionNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> acquisitionNotFound(AcquisitionNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage(), "ACQUISITION_NOT_FOUND");
+    }
+
+    @ExceptionHandler(InvalidParcelReferenceException.class)
+    public ResponseEntity<ApiResponse<Void>> invalidParcel(InvalidParcelReferenceException ex) {
+        return build(HttpStatus.BAD_REQUEST, ex.getMessage(), "VALIDATION_ERROR");
+    }
+
+    @ExceptionHandler(ParcelNotFoundException.class)
+    public ResponseEntity<ApiResponse<Void>> parcelNotFound(ParcelNotFoundException ex) {
+        return build(HttpStatus.NOT_FOUND, ex.getMessage(), "PARCEL_NOT_FOUND");
+    }
+
+    @ExceptionHandler(org.springframework.web.method.annotation.MethodArgumentTypeMismatchException.class)
+    public ResponseEntity<ApiResponse<Void>> badPathValue(Exception ex) {
+        return build(HttpStatus.BAD_REQUEST, "Invalid path parameter", "VALIDATION_ERROR");
+    }
+
     @ExceptionHandler({MethodArgumentNotValidException.class, HttpMessageNotReadableException.class})
     public ResponseEntity<ApiResponse<Void>> badRequest(Exception ex) {
         return build(HttpStatus.BAD_REQUEST, "Invalid request body", "VALIDATION_ERROR");
