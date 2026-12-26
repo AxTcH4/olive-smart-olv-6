@@ -4,6 +4,7 @@
   - Change Detection Worker  : POST /change-detection/jobs
 
 Ce ne sont pas des microservices métier : ils sont appelés par change-analysis-service, qui orchestre l'analyse.
+Observabilité : GET /metrics (Prometheus) et traces OpenTelemetry (voir common/telemetry.py).
 """
 from __future__ import annotations
 
@@ -15,6 +16,7 @@ from fastapi import FastAPI, Request
 from . import config
 from .change_detection import siamese
 from .change_detection.router import router as change_detection_router
+from .common import telemetry
 from .common.api_response import register_error_handlers, success
 from .image_processing import yolo_crowns
 from .image_processing.router import router as processing_router
@@ -40,6 +42,7 @@ def _load(name, loader):
 
 app = FastAPI(title="OliveSmart Python Workers", version="1.0.0", lifespan=lifespan)
 register_error_handlers(app)
+telemetry.setup(app)
 app.include_router(processing_router)
 app.include_router(change_detection_router)
 

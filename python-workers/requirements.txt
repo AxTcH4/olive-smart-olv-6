@@ -9,4 +9,9 @@ pillow==13.0.0
 rasterio==1.5.2
 shapely==2.2.0
 httpx==0.28.1
+opentelemetry-sdk==1.46.2
+opentelemetry-exporter-otlp-proto-http==1.46.2
+opentelemetry-instrumentation-fastapi==0.67b2
+opentelemetry-instrumentation-httpx==0.67b2
+prometheus-client==0.27.0
 pytest==8.4.2

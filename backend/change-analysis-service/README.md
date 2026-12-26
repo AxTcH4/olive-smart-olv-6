@@ -155,9 +155,38 @@ Tant que user-service et tree-tracking-service ne sont pas livrés, le profil `s
 - `StubTreeTrackingClient` : suivi en mémoire, pour une seule parcelle. Une observation est rattachée à l'arbre le plus
   proche à moins de 2,5 m, sinon elle crée un arbre. Ce n'est pas l'algorithme de tree-tracking-service.
 
+## Sécurité (rapport, sections 2.5 et 5.1)
+
+Le service protège ses propres endpoints, en plus de la gateway (Spring Security, resource server JWT).
+
+- Jetons **HS256** signés avec `JWT_SECRET`, le même secret que user-service (qui émet les jetons) et la gateway.
+  Le claim `roles` devient `ROLE_USER`, `ROLE_ADMIN` ou `ROLE_SERVICE`.
+- `/api/**` et `/internal/**` : jeton obligatoire, sinon **401** `UNAUTHENTICATED` au format `ApiResponse`.
+- `/internal/**` n'est pas routé par la gateway : seuls les autres services l'appellent.
+- Appels sortants (Feign) : le service ajoute un **jeton de service** court (5 min, sujet `change-analysis-service`, rôle `SERVICE`),
+  signé avec le même secret. C'est nécessaire hors d'une requête utilisateur, par exemple dans le consommateur RabbitMQ.
+- Ouverts sans jeton : `/actuator/health`, `/actuator/info`, `/actuator/prometheus`, pour la supervision.
+  **Ne pas les router par la gateway.**
+- `OLIVESMART_SECURITY_ENABLED=false` coupe le contrôle (tests, démonstration locale), comme dans field-inspection-service.
+
+## Observabilité (rapport, section J)
+
+- **Métriques** : `GET /actuator/prometheus` (Micrometer), étiquette `application="change-analysis-service"`. En plus des métriques
+  JVM, HTTP, RabbitMQ et Feign :
+  - `olivesmart_analysis_jobs_total{status, failure_code}` : analyses terminées (COMPLETED, FAILED) ;
+  - `olivesmart_analysis_duration_seconds{status}` : durée d'exécution, de RUNNING à la fin.
+- **Traces** : Micrometer Tracing avec le pont OpenTelemetry, export OTLP/HTTP vers Tempo (`OTEL_TRACES_ENDPOINT`).
+  L'en-tête `traceparent` suit les appels Feign et les messages RabbitMQ (`observation-enabled`). Une analyse forme
+  donc une seule trace : HTTP, `AnalysisRequested`, consommateur, workers Python, decline-risk-service, puis
+  `RiskAssessmentCompleted`.
+- **Logs** : sortie standard, avec `[traceId-spanId]` sur chaque ligne. Alloy les collecte vers Loki, et on passe
+  d'un log à sa trace dans Grafana.
+- Mêmes propriétés que field-inspection-service : échantillonnage `TRACING_SAMPLING_PROBABILITY` (0.1). Les
+  métriques et les logs ne partent pas en OTLP, puisque Prometheus et Alloy les récupèrent eux-mêmes.
+
 ## Lancer
 
-Prérequis : JDK 25 (`api-contract` est compilé pour Java 25), MySQL, RabbitMQ, Eureka, `python-workers` démarré.
+Prérequis : JDK 17 ou plus (Java 17, comme les autres services et `api-contract`), MySQL, RabbitMQ, Eureka, `python-workers` démarré.
 MySQL et RabbitMQ : `docker compose -f ifra/docker-compose.yaml --env-file .env up -d` (console RabbitMQ sur
 http://localhost:15672).
 
@@ -179,6 +208,10 @@ mvn spring-boot:run                                        # ou -Dspring-boot.ru
 | `MESSAGING_ENABLED` | `true` (`false` : exécuteur local, sans RabbitMQ) |
 | `RABBITMQ_HOST` / `RABBITMQ_PORT` | `localhost` / `5672` |
 | `RABBITMQ_USERNAME` / `RABBITMQ_PASSWORD` | `olivesmart` / `olivesmart` (comme `.env.example`) |
+| `JWT_SECRET` | secret de développement de `.env.example` ; le même dans tous les services |
+| `OLIVESMART_SECURITY_ENABLED` | `true` |
+| `OTEL_TRACES_ENDPOINT` | `http://localhost:4318/v1/traces` (Tempo) |
+| `TRACING_SAMPLING_PROBABILITY` | `0.1` |
 
 Timeouts de lecture : 30 min pour le traitement d'image, 10 min pour la détection de changement.
 
@@ -194,6 +227,14 @@ mvn test
 - `AnalysisRequestedMessagingTest` : enveloppe de l'événement, broker indisponible (503), job exécuté, message rejoué
   ignoré, parcelle illisible, message illisible vers la file des messages non traités.
 - `StubTreeTrackingClientTest`, `StubProfileTest` : profil de développement.
+- `SecurityAndMetricsTest` (sécurité activée, vrais jetons HS256) : 401 sans jeton et avec un mauvais secret, jeton
+  user-service accepté, `/internal/**` accepté avec le jeton de service, jeton ajouté aux appels Feign,
+  `/actuator/prometheus` ouvert.
+
+Essai avec sécurité et traces (RabbitMQ, collecteur OTLP local, workers, decline-risk-service, ce service) : 401 sans
+jeton, 202 avec un jeton user-service, job `COMPLETED` (339 comparés, 245 évalués, 11 à inspecter). L'appel à
+decline-risk-service passe avec le jeton de service. Une seule trace contient les 3 services, de la requête HTTP
+jusqu'à `RiskAssessmentCompleted`.
 
 Essai avec RabbitMQ 4.4 (conteneur de `ifra/docker-compose.yaml`) : création du job (202), `AnalysisRequested`
 consommé, job `COMPLETED` avec le même résultat que ci-dessous, puis `RiskAssessmentCompleted` publié par
@@ -225,7 +266,8 @@ integrations/  ParcelClient, TreeTrackingClient, DeclineRiskClient (Feign + Eure
                ImageProcessingClient, ChangeDetectionClient (Feign, URL des workers),
                ImageryProviderClient (archive locale, Copernicus), RemoteCalls, dto/, stub/
                messaging/ : EventPublisher, RabbitAnalysisLauncher, AnalysisRequestedListener, IntegrationEvent
-config/        RabbitMQ (exchange, files), exécuteur local, propriétés
+               security/ : ServiceTokenProvider, ServiceTokenInterceptor (jeton de service pour Feign)
+config/        SecurityConfig (JWT), RabbitMQ (exchange, files), exécuteur local, propriétés
 ```
 
 Les services ne dépendent pas de HTTP : les statuts HTTP sont choisis uniquement dans

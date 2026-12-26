@@ -17,6 +17,7 @@ import ma.olivesmart.decline_risk_service.integrations.TreeDTO;
 import ma.olivesmart.decline_risk_service.integrations.TreeTrackingClient;
 import ma.olivesmart.decline_risk_service.repositories.RiskAnalysisRepository;
 import ma.olivesmart.decline_risk_service.repositories.RiskChronologyRepository;
+import io.micrometer.core.instrument.MeterRegistry;
 import org.springframework.context.ApplicationEventPublisher;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.stereotype.Service;
@@ -39,17 +40,20 @@ public class RiskAssessmentService {
     private final RiskRuleEngine riskRuleEngine;
     private final TreeTrackingClient treeTrackingClient;
     private final ApplicationEventPublisher eventPublisher;
+    private final MeterRegistry meterRegistry;
 
     public RiskAssessmentService(RiskAnalysisRepository riskAnalysisRepository,
                                  RiskChronologyRepository riskChronologyRepository,
                                  RiskRuleEngine riskRuleEngine,
                                  TreeTrackingClient treeTrackingClient,
-                                 ApplicationEventPublisher eventPublisher) {
+                                 ApplicationEventPublisher eventPublisher,
+                                 MeterRegistry meterRegistry) {
         this.riskAnalysisRepository = riskAnalysisRepository;
         this.riskChronologyRepository = riskChronologyRepository;
         this.riskRuleEngine = riskRuleEngine;
         this.treeTrackingClient = treeTrackingClient;
         this.eventPublisher = eventPublisher;
+        this.meterRegistry = meterRegistry;
     }
 
     @Transactional
@@ -106,6 +110,9 @@ public class RiskAssessmentService {
             evaluated.add(riskAnalysisRepository.save(analysis));
         }
         RiskEvaluation evaluation = new RiskEvaluation(command.analysisJobId(), evaluated, skipped);
+        // métriques Prometheus : arbres évalués par niveau de risque, arbres ignorés par raison
+        evaluated.forEach(r -> meterRegistry.counter("olivesmart.risk.assessments", "status", r.getStatus().name()).increment());
+        skipped.forEach(s -> meterRegistry.counter("olivesmart.risk.skipped", "reason", s.reason()).increment());
         if (!evaluated.isEmpty()) {
             // publié vers RabbitMQ après le commit (RiskEventPublisher)
             eventPublisher.publishEvent(new RiskAssessmentCompleted(command.parcelId(), evaluation));
