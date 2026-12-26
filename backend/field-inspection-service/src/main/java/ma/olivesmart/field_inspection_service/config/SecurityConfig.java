@@ -37,7 +37,7 @@ public class SecurityConfig {
         AccessDeniedHandler denied = (req, res, ex) ->
                 write(mapper, res, HttpStatus.FORBIDDEN, "Access denied", "FORBIDDEN");
         http.authorizeHttpRequests(a -> a
-                        .requestMatchers("/actuator/health", "/actuator/health/**").permitAll()
+                        .requestMatchers("/actuator/health", "/actuator/health/**", "/swagger-ui.html", "/swagger-ui/**", "/v3/api-docs/**").permitAll()
                         .anyRequest().authenticated())
             .oauth2ResourceServer(o -> o.jwt(Customizer.withDefaults())
                     .authenticationEntryPoint(entry).accessDeniedHandler(denied))
