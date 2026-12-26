@@ -26,9 +26,9 @@ public class CopernicusImageryProvider implements ImageryProviderClient {
     private final ImageryProperties.Copernicus properties;
     private final RestClient restClient;
 
-    public CopernicusImageryProvider(ImageryProperties imageryProperties, RestClient.Builder builder) {
+    public CopernicusImageryProvider(ImageryProperties imageryProperties) {
         this.properties = imageryProperties.getCopernicus();
-        this.restClient = builder.build();
+        this.restClient = RestClient.create();
     }
 
     @Override

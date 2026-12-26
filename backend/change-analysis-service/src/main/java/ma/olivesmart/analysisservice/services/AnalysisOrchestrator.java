@@ -112,11 +112,6 @@ public class AnalysisOrchestrator {
             job.setStatusMessage("Aucune image disponible pour cette parcelle et cette période : aucun indicateur produit.");
             return;
         }
-        if (candidates.size() < 2) {
-            job.setStatusMessage("Une seule image disponible sur la période : il en faut au moins deux pour mesurer "
-                    + "un changement. Aucun indicateur produit.");
-            return;
-        }
         List<AcquisitionRefDTO> acquisitions = candidates.stream()
                 .map(c -> new AcquisitionRefDTO(acquisitionId(c), c.acquisitionDate(), c.source(), c.sourceReference(), c.imageReference()))
                 .toList();
@@ -129,7 +124,23 @@ public class AnalysisOrchestrator {
 
         // 3. suivi des arbres par Tree Tracking, une acquisition après l'autre (ordre chronologique)
         for (ObservationBatchDTO batch : processing.batches()) {
-            remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.submitObservations(batch.acquisitionId(), batch));
+            if (batch.observations() == null || batch.observations().isEmpty()) {
+                continue; // aucune couronne détectée sur cette image : rien à suivre (Tree Tracking refuse un lot vide)
+            }
+            try {
+                remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.submitObservations(batch.acquisitionId(), batch.withParcel(job.getParcelId())));
+            } catch (ma.olivesmart.analysisservice.exceptions.AnalysisFailureException e) {
+                if (!"ACQUISITION_CONFLICT".equals(e.getFailureCode())) {
+                    throw e;
+                }
+                log.info("Acquisition {} déjà enregistrée dans Tree Tracking : on poursuit avec les observations existantes.", batch.acquisitionId());
+            }
+        }
+        if (candidates.size() < 2) {
+            int detected = processing.batches().stream().mapToInt(b -> b.observations().size()).sum();
+            job.setStatusMessage(detected + " arbre(s) détecté(s) et suivi(s). Une seule image sur la période : il en faut au "
+                    + "moins deux pour mesurer un changement, aucun indicateur produit.");
+            return;
         }
         Set<UUID> jobAcquisitions = acquisitions.stream().map(AcquisitionRefDTO::acquisitionId).collect(Collectors.toSet());
         List<SnapshotDTO> snapshots = remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.getSnapshots(job.getParcelId()));

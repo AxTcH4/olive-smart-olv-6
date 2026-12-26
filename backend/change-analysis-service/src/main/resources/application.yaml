@@ -8,6 +8,10 @@ spring:
     url: ${CHANGE_ANALYSIS_DB_URL:jdbc:mysql://localhost:${MYSQL_PORT:3306}/change_analysis_db?createDatabaseIfNotExist=true&serverTimezone=UTC}
     username: ${DB_USERNAME:root}
     password: ${DB_PASSWORD:${MYSQL_ROOT_PASSWORD:root}}
+  servlet:
+    multipart:
+      max-file-size: 100MB
+      max-request-size: 100MB
   jpa:
     hibernate:
       ddl-auto: update

@@ -6,6 +6,7 @@ import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.PathVariable;
 import org.springframework.web.bind.annotation.PostMapping;
 import org.springframework.web.bind.annotation.RequestBody;
+import org.springframework.web.bind.annotation.RequestParam;
 
 import java.util.UUID;
 
@@ -16,4 +17,9 @@ public interface ImageProcessingClient {
     @PostMapping("/processing/jobs/{jobId}")
     RemoteApiResponse<ProcessingResultDTO> process(@PathVariable("jobId") UUID jobId,
                                                    @RequestBody ProcessingJobRequestDTO request);
+
+    /** Enregistre une image fournie par l'utilisateur (octets bruts) : georeferencement et emprise. */
+    @PostMapping(value = "/processing/images", consumes = "application/octet-stream")
+    RemoteApiResponse<ma.olivesmart.analysisservice.integrations.dto.UploadedImageResultDTO> uploadImage(
+            @RequestParam("filename") String filename, @RequestParam("gsdCm") double gsdCm, @RequestBody byte[] content);
 }
