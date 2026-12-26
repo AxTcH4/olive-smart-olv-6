@@ -28,6 +28,7 @@ export const analysisJob = z.object({
   dateTo: z.string(),
   status: z.enum(ANALYSIS_STATUSES),
   createdAt: z.string(),
+  statusMessage: z.string().nullish(),
 });
 
 export const changeIndicators = z.object({

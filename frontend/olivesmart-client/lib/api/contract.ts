@@ -42,6 +42,15 @@ export interface ParcelDraft {
   geometry: PolygonGeometry;
 }
 
+/** Result of uploading a drone image: its footprint becomes the parcel geometry. */
+export interface UploadedImagery {
+  imageId: string;
+  acquisitionDate: string;
+  footprint: PolygonGeometry;
+  gsdM: number;
+  georeferencing: "GEOTIFF" | "EXIF_GPS";
+}
+
 export interface MissionDraft {
   title: string;
   plannedAt: string;
@@ -76,6 +85,9 @@ export interface OliveSmartApi {
     get(parcelId: string): Promise<Parcel>;
     create(draft: ParcelDraft): Promise<Parcel>;
     update(parcelId: string, draft: ParcelDraft): Promise<Parcel>;
+  };
+  imagery: {
+    upload(file: File, acquisitionDate: string, gsdCm?: number): Promise<UploadedImagery>;
   };
   analyses: {
     create(body: CreateAnalysisJobRequest): Promise<AnalysisJobResponse>;
