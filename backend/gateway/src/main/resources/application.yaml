@@ -7,28 +7,59 @@ spring:
 
   cloud:
     gateway:
-      routes:
-        - id: user-service
-          uri: lb://USER-SERVICE
-          predicates:
-            - Path=/api/users/**
+      server:
+        webflux:
+          # CORS for the browser frontend (origins configurable through CORS_ALLOWED_ORIGINS, default: local dev)
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOrigins: ${CORS_ALLOWED_ORIGINS:http://localhost:3001,http://localhost:3000}
+                allowedMethods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+                allowedHeaders: "*"
+                maxAge: 3600
+          routes:
+            # Field Inspection en premier (order: -10) : /api/trees/*/inspections serait sinon capture par
+            # /api/trees/** de tree-tracking-service (rapport, tableau 32)
+            - id: field-inspection-service
+              uri: lb://FIELD-INSPECTION-SERVICE
+              order: -10
+              predicates:
+                - Path=/api/inspections/**,/api/inspection-missions/**,/api/reference-data/inspections,/api/trees/*/inspections
 
-        - id: workspace-service
-          uri: lb://WORKSPACE-SERVICE
-          predicates:
-            - Path=/api/workspaces/**
+            # GET /api/parcels/{id}/trees (tableau 29) appartient a tree-tracking-service : sans cette route,
+            # /api/parcels/** de user-service la capturerait
+            - id: tree-tracking-parcel-trees
+              uri: lb://TREE-TRACKING-SERVICE
+              order: -10
+              predicates:
+                - Path=/api/parcels/*/trees
 
-        - id: zone-service
-          uri: lb://ZONE-SERVICE
-          predicates:
-            - Path=/api/zones/**
+            # Decline Risk avant user-service et tree-tracking-service : /api/parcels/** et /api/trees/**
+            # captureraient sinon les risques d'une parcelle ou d'un arbre (rapport, tableau 31)
+            - id: decline-risk-service
+              uri: lb://DECLINE-RISK-SERVICE
+              predicates:
+                - Path=/api/trees/*/risk-assessments,/api/parcels/*/risk-assessments
 
-        - id: analysis-service
-          uri: lb://ANALYSIS-SERVICE
-          predicates:
-            - Path=/api/analyses/**
+            - id: change-analysis-service
+              uri: lb://CHANGE-ANALYSIS-SERVICE
+              predicates:
+                - Path=/api/tree-changes/**
+
+            - id: user-service
+              uri: lb://USER-SERVICE
+              predicates:
+                - Path=/api/auth/**,/api/users/**,/api/parcels/**
+
+            - id: tree-tracking-service
+              uri: lb://TREE-TRACKING-SERVICE
+              predicates:
+                - Path=/api/trees/**,/api/acquisitions/**,/api/tracking/**
 
 eureka:
   client:
     service-url:
       defaultZone: http://localhost:8761/eureka/
+
+jwt:
+  secret: ${JWT_SECRET:olivesmart-dev-secret-key-change-me-0123456789}

@@ -1,0 +1,50 @@
+{
+  "nom": "siamese_v2",
+  "description": "Ensemble de 5 Siamese CNN v2 (graines 0-4), disparition apparente d'une couronne entre deux dates",
+  "domaine": "OQDS, WorldView-2 RGB 8 bits, 0,5 m, Pouilles (Italie), 2019-2021",
+  "patch_px": 32,
+  "resolution_m": 0.5,
+  "entrees_onnx": [
+    "patch_2019",
+    "patch_2021"
+  ],
+  "normalisation": {
+    "mean": [
+      0.599396246757545,
+      0.6177377022029031,
+      0.5749445540901704
+    ],
+    "std": [
+      0.27243151567207585,
+      0.26348821863072214,
+      0.2783693370234035
+    ]
+  },
+  "seuil": 0.718514084815979,
+  "bande_G3": [
+    0.506266713142395,
+    0.930761456489563
+  ],
+  "G1_noir_max": 0.2,
+  "G2_dlum_bloc": [
+    -24.991726240234378,
+    21.3184297949219
+  ],
+  "G4_taux_alerte_lot": [
+    0.01291238943766544,
+    0.07747433662599264
+  ],
+  "G5": {
+    "fenetre_px": 512,
+    "pic_min": 0.08,
+    "decalage_max_px": 1.0
+  },
+  "bloc_m": 250.0,
+  "fichiers": {
+    "siamese_v2_seed0.onnx": "bc00c1f553c7292a239bed881d4ea72726825398bb8be78da3a02cd67cf77dfc",
+    "siamese_v2_seed1.onnx": "e7c5463db9f50d24a24a747760f78aa20f7badb3bc6a5569049543d57a24c9d3",
+    "siamese_v2_seed2.onnx": "1b737d70603061a7a8220337efd9fb5badc55d879ab14cf01200d17d7abd5a0c",
+    "siamese_v2_seed3.onnx": "3394498283d2f7e3c9531cb3db328e752c934c6918931c0d880a0bc0a7e65ae4",
+    "siamese_v2_seed4.onnx": "56dd05ba88819c5aa6cb4f2d6179dd617a85364a2dc85acaea92000396fd91ec"
+  }
+}

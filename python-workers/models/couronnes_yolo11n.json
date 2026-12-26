@@ -1,0 +1,21 @@
+{
+  "nom": "couronnes_yolo11n",
+  "description": "YOLO11n affiné sur OliveTreeCrownsDb (drone, environ 1,7 cm/px), une classe : couronne d'olivier",
+  "seuil_score": 0.3945100000000001,
+  "sha256": "78c194752c7a9bbc1dd987d709d7385b56a032f0362c62f84afd46286a0798a2",
+  "gsd_valide_cm": [
+    1.5,
+    1.85
+  ],
+  "gsd_utilisable_cm": [
+    1.3,
+    2.3
+  ],
+  "performances_test": {
+    "map50": 0.839,
+    "precision": 0.908,
+    "rappel": 0.753,
+    "f1": 0.823
+  },
+  "licence": "Poids derives d'Ultralytics YOLO11 (AGPL-3.0) ; donnees OliveTreeCrownsDb (CC BY 4.0)"
+}

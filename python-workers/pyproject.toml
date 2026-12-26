@@ -1,7 +1,25 @@
 [project]
-name = "olive-smart"
-version = "0.1.0"
-description = "Here lie the python workers used for image processing and change detection"
+name = "olivesmart-python-workers"
+version = "1.0.0"
+description = "Workers Python d'OliveSmart : Image Processing (détection des couronnes) et Change Detection (Siamese v2)"
 readme = "README.md"
-requires-python = ">=3.14"
-dependencies = []
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi==0.165.0",
+    "uvicorn==0.54.0",
+    "pydantic==2.14.4",
+    "numpy==2.5.4",
+    "pandas==3.1.1",
+    "opencv-python-headless==5.1.0.95",
+    "onnxruntime==1.32.0",
+    "pillow==13.0.0",
+    "rasterio==1.5.2",
+    "shapely==2.2.0",
+    "httpx==0.28.1",
+]
+
+[dependency-groups]
+dev = ["pytest==8.4.2"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

@@ -32,7 +32,8 @@ export async function request<T>(
   }
 
   const headers: Record<string, string> = { Accept: "application/json" };
-  if (body !== undefined) headers["Content-Type"] = "application/json";
+  const isForm = typeof FormData !== "undefined" && body instanceof FormData;
+  if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
   const token = accessTokenProvider();
   if (token) headers.Authorization = `Bearer ${token}`;
 
@@ -41,7 +42,8 @@ export async function request<T>(
     response = await fetch(`${GATEWAY_URL}${path}`, {
       method,
       headers,
-      body: body === undefined ? undefined : JSON.stringify(body),
+      // multipart bodies keep the browser-generated Content-Type (with its boundary)
+      body: body === undefined ? undefined : isForm ? (body as FormData) : JSON.stringify(body),
     });
   } catch {
     throw new ApiRequestError(0, "NETWORK_ERROR", "");
@@ -52,6 +54,11 @@ export async function request<T>(
     envelope = await response.json();
   } catch {
     // Non-JSON body, handled below.
+  }
+
+  // Field Inspection answers with the bare payload (no ApiResponse envelope): accept it when the call succeeded.
+  if (response.ok && envelope !== null && (Array.isArray(envelope) || !("success" in (envelope as object)))) {
+    envelope = { success: true, data: envelope } as Partial<ApiResponse<unknown>>;
   }
 
   if (!response.ok || envelope?.success === false) {

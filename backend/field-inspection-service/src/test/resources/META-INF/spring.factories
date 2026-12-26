@@ -1,0 +1,1 @@
+org.springframework.boot.EnvironmentPostProcessor=ma.olivesmart.field_inspection_service.guards.TestDatabaseGuard

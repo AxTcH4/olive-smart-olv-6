@@ -1,16 +1,17 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CalendarRange, Pencil, Plus } from "lucide-react";
+import { CalendarRange, ImageUp, Pencil } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
-import { useMemo } from "react";
+import { useMemo, useState } from "react";
 import { Controller, useForm } from "react-hook-form";
 import { toast } from "sonner";
 import {
   ContractNotice,
   DataTable,
   EmptyState,
+  ErrorAlert,
   Field,
   linkClass,
   PageHeader,
@@ -47,7 +48,7 @@ export function ParcelsPage() {
         actions={
           <Button asChild>
             <Link href="/parcelles/nouvelle">
-              <Plus /> Créer une parcelle
+              <ImageUp /> Importer une parcelle
             </Link>
           </Button>
         }
@@ -56,7 +57,7 @@ export function ParcelsPage() {
       <QueryView query={parcels}>
         {(list) =>
           list.length === 0 ? (
-            <EmptyState title="Aucune parcelle">Créez une parcelle en dessinant son contour.</EmptyState>
+            <EmptyState title="Aucune parcelle">Importez une image drone : son emprise devient la parcelle.</EmptyState>
           ) : (
             <div className="space-y-4">
               <ParcelMap shapes={list.map((p) => ({ id: p.id, name: p.name, geometry: p.geometry }))} />
@@ -145,16 +146,75 @@ function ParcelForm({ parcel }: { parcel?: Parcel }) {
   );
 }
 
+/** The parcel is created by uploading an image: its footprint becomes the parcel geometry. */
+function ParcelUploadForm() {
+  const router = useRouter();
+  const today = new Date().toISOString().slice(0, 10);
+  const [file, setFile] = useState<File | null>(null);
+  const [name, setName] = useState("");
+  const [date, setDate] = useState(today);
+  const [gsdCm, setGsdCm] = useState("1.7");
+  const [busy, setBusy] = useState(false);
+  const [failure, setFailure] = useState<unknown>();
+
+  const submit = async (event: React.FormEvent) => {
+    event.preventDefault();
+    if (!file || busy) return;
+    const gsd = Number(gsdCm.replace(",", "."));
+    if (!(gsd > 0)) {
+      setFailure(new Error("La taille du pixel doit être un nombre positif."));
+      return;
+    }
+    setBusy(true);
+    setFailure(undefined);
+    try {
+      const image = await api.imagery.upload(file, date, gsd);
+      const parcel = await api.parcels.create({
+        name: name.trim() || file.name.replace(/\.[^.]+$/, ""),
+        geometry: image.footprint,
+      });
+      toast.success("Parcelle importée");
+      router.push(`/parcelles/${parcel.id}`);
+    } catch (error) {
+      setFailure(error);
+      setBusy(false);
+    }
+  };
+
+  return (
+    <form onSubmit={submit} noValidate className="max-w-md space-y-4">
+      <Field label="Image (GeoTIFF ou JPEG géolocalisé)">
+        <Input type="file" accept=".tif,.tiff,.jpg,.jpeg" onChange={(e) => setFile(e.target.files?.[0] ?? null)} />
+      </Field>
+      <Field label="Nom de la parcelle" hint="Facultatif : par défaut, le nom du fichier.">
+        <Input value={name} onChange={(e) => setName(e.target.value)} />
+      </Field>
+      <Field label="Date de prise de vue">
+        <Input type="date" value={date} max={today} onChange={(e) => setDate(e.target.value)} />
+      </Field>
+      <Field
+        label="Taille du pixel (cm)"
+        hint="Utilisée uniquement pour un JPEG sans géoréférencement (vue verticale supposée). Un GeoTIFF porte sa propre résolution."
+      >
+        <Input inputMode="decimal" value={gsdCm} onChange={(e) => setGsdCm(e.target.value)} />
+      </Field>
+      {failure ? <ErrorAlert error={failure} /> : null}
+      <Button type="submit" disabled={!file || busy}>
+        <ImageUp /> {busy ? "Import en cours…" : "Importer la parcelle"}
+      </Button>
+    </form>
+  );
+}
+
 export function ParcelCreatePage() {
   return (
     <>
-      <PageHeader title="Créer une parcelle" back={{ href: "/parcelles", label: "Parcelles" }} />
-      {!api.supports.parcels && (
-        <div className="mb-4">
-          <ParcelsNotice />
-        </div>
-      )}
-      <ParcelForm />
+      <PageHeader
+        title="Importer une parcelle"
+        description="L’emprise de l’image devient la parcelle. Lancez ensuite une analyse pour détecter les oliviers."
+        back={{ href: "/parcelles", label: "Parcelles" }}
+      />
+      <ParcelUploadForm />
     </>
   );
 }

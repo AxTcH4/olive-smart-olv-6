@@ -45,7 +45,8 @@ describe("documented read operations", () => {
     ["trees.get", () => gatewayApi.trees.get(ID), `/api/trees/${ID}`, null],
     ["trees.snapshots", () => gatewayApi.trees.snapshots(ID), `/api/trees/${ID}/snapshots`, []],
     ["risks.byTree", () => gatewayApi.risks.byTree(ID), `/api/trees/${ID}/risk-assessments`, []],
-    ["risks.byParcel", () => gatewayApi.risks.byParcel(ID), `/api/parcels/${ID}/risk-assessments`, []],
+    // Decline Risk has no per-parcel read: the adapter lists the parcel's trees, then reads each tree's assessments.
+    ["risks.byParcel", () => gatewayApi.risks.byParcel(ID), `/api/parcels/${ID}/trees`, []],
     ["inspections.candidates", () => gatewayApi.inspections.candidates(), "/api/inspections/candidates", []],
     ["inspections.byTree", () => gatewayApi.inspections.byTree(ID), `/api/trees/${ID}/inspections`, []],
     ["inspections.referenceData", () => gatewayApi.inspections.referenceData(), "/api/reference-data/inspections", []],
@@ -71,7 +72,7 @@ describe("documented write operations", () => {
   });
 
   it("creates an inspection with the documented body", async () => {
-    fetchMock.mockResolvedValue(respond({ inspectionId: ID }, 201));
+    fetchMock.mockResolvedValue(respond({ id: ID }, 201));
     const body: CreateInspectionRequest = {
       missionId: ID,
       treeId: ID,
@@ -87,18 +88,10 @@ describe("documented write operations", () => {
 });
 
 describe("undefined contracts", () => {
-  const draft = { name: "p", geometry: { type: "Polygon" as const, coordinates: [] } };
   it.each([
-    () => gatewayApi.auth.login("a@b.c", "x"),
     () => gatewayApi.users.create({ email: "a@b.c", firstName: "a", lastName: "b", roles: ["USER"] }),
     () => gatewayApi.users.update(ID, { firstName: "a", lastName: "b", status: "ACTIVE" }),
     () => gatewayApi.users.replaceRoles(ID, ["USER"]),
-    () => gatewayApi.parcels.list(),
-    () => gatewayApi.parcels.get(ID),
-    () => gatewayApi.parcels.create(draft),
-    () => gatewayApi.parcels.update(ID, draft),
-    () => gatewayApi.missions.list(),
-    () => gatewayApi.missions.create({ title: "t", plannedAt: "2026-12-28T08:00:00Z" }),
     () => gatewayApi.photos.upload(new File([], "a.png")),
   ])("sends nothing (%#)", async (call) => {
     await expect(call()).rejects.toBeInstanceOf(ContractUndefinedError);

@@ -180,6 +180,28 @@ export const mockApi: OliveSmartApi = {
     update: (parcelId, draft) =>
       reply((data) => Object.assign(ownParcel(data, parcelId), draft, { updatedAt: now() })),
   },
+  imagery: {
+    // Deterministic footprint (about 90 m x 60 m near Meknès) so the mock flow works without a backend.
+    upload: (_file, acquisitionDate, gsdCm) =>
+      reply(() => ({
+        imageId: crypto.randomUUID(),
+        acquisitionDate,
+        footprint: {
+          type: "Polygon" as const,
+          coordinates: [
+            [
+              [-5.4226, 33.8872],
+              [-5.4216, 33.8872],
+              [-5.4216, 33.8878],
+              [-5.4226, 33.8878],
+              [-5.4226, 33.8872],
+            ],
+          ],
+        },
+        gsdM: (gsdCm ?? 1.7) / 100,
+        georeferencing: "EXIF_GPS" as const,
+      })),
+  },
   analyses: {
     create: ({ parcelId, dateFrom, dateTo }) =>
       reply((data) => {

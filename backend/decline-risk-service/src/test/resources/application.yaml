@@ -1,0 +1,18 @@
+spring:
+  datasource:
+    url: jdbc:h2:mem:decline_risk;DB_CLOSE_DELAY=-1
+    username: sa
+    password:
+  jpa:
+    hibernate:
+      ddl-auto: create-drop
+eureka:
+  client:
+    enabled: false
+management:
+  health:
+    rabbit:
+      enabled: false
+olivesmart:
+  messaging:
+    enabled: false

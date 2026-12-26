@@ -1,0 +1,14 @@
+# Generic runtime image for the demo composition. The jars are built beforehand on the host
+# (see the header of ifra/docker-compose.yaml); nothing is compiled or downloaded inside the image build.
+ARG JAVA_IMAGE=eclipse-temurin:25-jre
+FROM ${JAVA_IMAGE}
+
+ARG JAR_FILE
+RUN groupadd --system app && useradd --system --gid app --no-create-home app
+WORKDIR /app
+COPY ${JAR_FILE} /app/app.jar
+USER app
+
+# All configuration (DB, Eureka, JWT, sibling URLs) comes from environment variables at run time;
+# no credential is baked into the image.
+ENTRYPOINT ["java", "-jar", "/app/app.jar"]
