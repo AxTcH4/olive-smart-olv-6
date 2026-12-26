@@ -17,6 +17,9 @@ spring:
     port: ${RABBITMQ_PORT:5672}
     username: ${RABBITMQ_USERNAME:olivesmart}
     password: ${RABBITMQ_PASSWORD:olivesmart}
+    # la trace (traceparent) suit le message jusqu'au consommateur
+    template:
+      observation-enabled: true
   cloud:
     openfeign:
       client:
@@ -32,22 +35,49 @@ eureka:
   instance:
     prefer-ip-address: true
 
+# Observabilité (rapport, section J) : Prometheus lit /actuator/prometheus, les traces partent en OTLP vers Tempo.
+# /actuator/prometheus est ouvert comme health : ne pas le router par la gateway.
 management:
   endpoints:
     web:
       exposure:
-        include: health,info
+        include: health,info,prometheus
+  metrics:
+    tags:
+      application: ${spring.application.name}
+  opentelemetry:
+    resource-attributes:
+      service.name: decline-risk-service
+    tracing:
+      export:
+        otlp:
+          endpoint: ${OTEL_TRACES_ENDPOINT:http://localhost:4318/v1/traces}
+  tracing:
+    sampling:
+      probability: ${TRACING_SAMPLING_PROBABILITY:0.1}
+  # métriques lues par Prometheus, logs collectés par Alloy : pas d'export OTLP pour eux
+  otlp:
+    metrics:
+      export:
+        enabled: false
+  logging:
+    export:
+      otlp:
+        enabled: false
   health:
     rabbit:
       enabled: ${MESSAGING_ENABLED:true}
 
-# Paramètres du RiskRuleEngine. Valeurs initiales issues de la calibration du Siamese v2 (Validation OQDS),
-# à recalibrer avec les inspections terrain. Changer rules-version à chaque modification.
 olivesmart:
+  security:
+    # false : aucun contrôle (tests, démonstration locale) ; jamais en production
+    enabled: ${OLIVESMART_SECURITY_ENABLED:true}
   messaging:
     # true : RiskAssessmentCompleted est publié sur RabbitMQ après chaque évaluation
     enabled: ${MESSAGING_ENABLED:true}
     exchange: olivesmart.events
+  # Paramètres du RiskRuleEngine. Valeurs initiales issues de la calibration du Siamese v2 (Validation OQDS),
+  # à recalibrer avec les inspections terrain. Changer rules-version à chaque modification.
   risk:
     rules-version: v1
     weights:
@@ -60,3 +90,7 @@ olivesmart:
       strong: 0.9308
     consecutive-high-for-inspection: 2
     seasonal-factors: {}
+
+# Sécurité (rapport, sections 2.5 et 5.1) : même secret que user-service et la gateway
+jwt:
+  secret: ${JWT_SECRET:olivesmart-dev-secret-key-change-me-0123456789}
