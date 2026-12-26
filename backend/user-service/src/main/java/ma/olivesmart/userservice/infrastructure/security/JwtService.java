@@ -28,7 +28,8 @@ public class JwtService {
         Instant now = Instant.now();
         JwtClaimsSet claims = JwtClaimsSet.builder()
                 .issuer("olivesmart-user-service")
-                .subject(String.valueOf(user.getId()))
+                .subject(user.getPublicId().toString())
+                .claim("uid", user.getId())
                 .issuedAt(now)
                 .expiresAt(now.plusSeconds(expirationSeconds))
                 .claim("email", user.getEmail())

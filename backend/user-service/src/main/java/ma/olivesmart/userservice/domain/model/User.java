@@ -18,6 +18,11 @@ public class User {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** Public identifier carried as JWT subject (UUID, as required by the other services); the numeric id stays internal. */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.CHAR)
+    @Column(length = 36, unique = true, columnDefinition = "CHAR(36)")
+    private java.util.UUID publicId = java.util.UUID.randomUUID();
+
     @Column(nullable = false, unique = true)
     private String email;
 

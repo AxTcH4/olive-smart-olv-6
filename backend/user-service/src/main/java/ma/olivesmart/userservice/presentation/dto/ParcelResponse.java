@@ -6,8 +6,8 @@ import ma.olivesmart.userservice.domain.model.ParcelGeometry;
 import java.time.Instant;
 
 public record ParcelResponse(
-        Long id,
-        Long ownerId,
+        java.util.UUID id,
+        java.util.UUID ownerId,
         String name,
         String description,
         GeoJsonPolygon geometry,
@@ -19,7 +19,7 @@ public record ParcelResponse(
 
     public static ParcelResponse from(Parcel p) {
         return new ParcelResponse(
-                p.getId(), p.getOwnerId(), p.getName(), p.getDescription(),
+                p.getPublicId(), p.getOwnerPublicId(), p.getName(), p.getDescription(),
                 new GeoJsonPolygon("Polygon", ParcelGeometry.coordinatesOf(p.getGeometryWkt())),
                 p.getAreaHectares(), p.getCentroidLongitude(), p.getCentroidLatitude(),
                 p.getCreatedAt(), p.getUpdatedAt());

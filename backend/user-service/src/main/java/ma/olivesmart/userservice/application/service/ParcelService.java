@@ -20,11 +20,12 @@ public class ParcelService {
     private final ParcelRepository parcelRepository;
 
     @Transactional
-    public Parcel create(Long ownerId, String name, String description,
+    public Parcel create(Long ownerId, java.util.UUID ownerPublicId, String name, String description,
                          List<List<List<Double>>> coordinates) {
         ParcelGeometry geometry = ParcelGeometry.fromGeoJsonCoordinates(coordinates);
         Parcel parcel = new Parcel();
         parcel.setOwnerId(ownerId);
+        parcel.setOwnerPublicId(ownerPublicId);
         apply(parcel, name, description, geometry);
         return parcelRepository.save(parcel);
     }
@@ -36,12 +37,12 @@ public class ParcelService {
     }
 
     @Transactional(readOnly = true)
-    public Parcel get(Long id, Long userId, boolean admin) {
+    public Parcel get(java.util.UUID id, Long userId, boolean admin) {
         return accessible(id, userId, admin);
     }
 
     @Transactional
-    public Parcel update(Long id, Long userId, boolean admin, String name, String description,
+    public Parcel update(java.util.UUID id, Long userId, boolean admin, String name, String description,
                          List<List<List<Double>>> coordinates) {
         Parcel parcel = accessible(id, userId, admin);
         apply(parcel, name, description, ParcelGeometry.fromGeoJsonCoordinates(coordinates));
@@ -49,12 +50,12 @@ public class ParcelService {
     }
 
     @Transactional
-    public void delete(Long id, Long userId, boolean admin) {
+    public void delete(java.util.UUID id, Long userId, boolean admin) {
         parcelRepository.delete(accessible(id, userId, admin));
     }
 
-    private Parcel accessible(Long id, Long userId, boolean admin) {
-        Parcel parcel = parcelRepository.findById(id).orElseThrow(ParcelNotFoundException::new);
+    private Parcel accessible(java.util.UUID id, Long userId, boolean admin) {
+        Parcel parcel = parcelRepository.findByPublicId(id).orElseThrow(ParcelNotFoundException::new);
         if (!admin && !parcel.getOwnerId().equals(userId)) {
             throw new ParcelNotFoundException(); // on ne révèle pas l'existence de la parcelle d'un autre
         }
