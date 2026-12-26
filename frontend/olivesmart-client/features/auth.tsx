@@ -12,6 +12,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { api } from "@/lib/api";
+import { API_MODE } from "@/lib/config";
 import { loginSchema } from "@/lib/validation";
 
 export function LoginPage() {
@@ -76,12 +77,14 @@ export function LoginPage() {
                 <Button type="submit" className="w-full" disabled={isSubmitting}>
                   <LogIn /> Se connecter
                 </Button>
-                <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
-                  Comptes de démonstration (mot de passe libre) :<br />
-                  <strong>agriculteur@olivesmart.demo</strong> (USER)
-                  <br />
-                  <strong>admin@olivesmart.demo</strong> (ADMIN)
-                </p>
+                {API_MODE === "mock" && (
+                  <p className="rounded-md bg-muted p-3 text-xs text-muted-foreground">
+                    Comptes de démonstration (mot de passe libre) :<br />
+                    <strong>agriculteur@olivesmart.demo</strong> (USER)
+                    <br />
+                    <strong>admin@olivesmart.demo</strong> (ADMIN)
+                  </p>
+                )}
               </form>
             )}
           </CardContent>
