@@ -272,6 +272,12 @@ Vidéo de démonstration : connexion, import d'une parcelle à partir d'une imag
 
 [Voir la vidéo](screenshots/demo.webm)
 
+
+https://github.com/user-attachments/assets/a9f1f3fa-bc45-4305-9c32-6b99b116fae4
+
+
+
+
 ---
 
 Résultats de détection et limites
