@@ -86,6 +86,12 @@ export function AnalysesPage() {
 export function AnalysisForm({ parcelId = "" }: { parcelId?: string }) {
   const router = useRouter();
   const [failure, setFailure] = useState<unknown>();
+  // période par défaut : les 5 dernières années jusqu'à aujourd'hui, pour couvrir la date de prise de vue des images importées
+  const [defaults] = useState(() => ({
+    parcelId,
+    dateFrom: new Date(Date.now() - 5 * 365 * 86_400_000).toISOString().slice(0, 10),
+    dateTo: new Date().toISOString().slice(0, 10),
+  }));
   const {
     register,
     control,
@@ -94,7 +100,7 @@ export function AnalysisForm({ parcelId = "" }: { parcelId?: string }) {
     formState: { errors, isSubmitting },
   } = useForm({
     resolver: zodResolver(analysisSchema),
-    defaultValues: { parcelId, dateFrom: "", dateTo: "" },
+    defaultValues: defaults,
   });
 
   const submit = handleSubmit(async (values) => {

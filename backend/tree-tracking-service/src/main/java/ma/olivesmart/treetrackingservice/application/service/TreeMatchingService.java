@@ -35,7 +35,26 @@ public class TreeMatchingService {
                         "Acquisition date must be after " + last.getAcquisitionDate());
             }
         });
+        Acquisition acquisition = new Acquisition();
+        acquisition.setParcelId(parcelId);
+        acquisition.setAcquisitionDate(date);
+        Tracked tracked = track(acquisition, date, crowns, trees.findByParcelId(parcelId), t -> t.setParcelId(parcelId), null);
+        return new TrackingResult(tracked.acquisition().getId(), tracked.results());
+    }
 
+    /** Result of one tracking run: the saved acquisition, the match results and the saved snapshots (same order). */
+    public record Tracked(Acquisition acquisition, List<MatchResult> results, List<TreeSnapshot> snapshots) {}
+
+    /** Producer-supplied fields of one observation (UUID contract); null entries for the legacy flow. */
+    public record Extra(UUID observationId, Double crownArea, String vegetationIndices) {}
+
+    /**
+     * Shared matching core (behaviour unchanged from the original match()): duplicate check, Hungarian assignment
+     * against the latest snapshot of every known tree, then persistence of acquisition, trees, observations,
+     * snapshots and correspondences.
+     */
+    Tracked track(Acquisition acquisition, LocalDate date, List<List<List<List<Double>>>> crowns,
+                  List<Tree> known, java.util.function.Consumer<Tree> initNewTree, List<Extra> extras) {
         List<CrownGeometry> current = crowns.stream().map(CrownGeometry::fromCoordinates).toList();
         for (int i = 0; i < current.size(); i++) {
             for (int j = i + 1; j < current.size(); j++) {
@@ -45,7 +64,6 @@ public class TreeMatchingService {
             }
         }
 
-        List<Tree> known = trees.findByParcelId(parcelId);
         List<CrownGeometry> previous = known.stream()
                 .map(t -> snapshots.findByTreeTreeIdOrderByAcquisitionAcquisitionDateDesc(t.getTreeId()).get(0))
                 .map(s -> CrownGeometry.fromWkt(s.getObservation().getCrownWkt()))
@@ -68,12 +86,10 @@ public class TreeMatchingService {
         }
         int[] assignment = HungarianAssignment.solve(cost);
 
-        Acquisition acquisition = new Acquisition();
-        acquisition.setParcelId(parcelId);
-        acquisition.setAcquisitionDate(date);
         acquisition = acquisitions.save(acquisition);
 
         List<MatchResult> results = new ArrayList<>();
+        List<TreeSnapshot> saved = new ArrayList<>();
         for (int i = 0; i < current.size(); i++) {
             CrownGeometry crown = current.get(i);
             int j = assignment[i];
@@ -84,7 +100,7 @@ public class TreeMatchingService {
                 tree = known.get(j);
             } else {
                 tree = new Tree();
-                tree.setParcelId(parcelId);
+                initNewTree.accept(tree);
                 tree.setFirstSeen(date);
             }
             tree.setLastSeen(date);
@@ -95,6 +111,12 @@ public class TreeMatchingService {
             observation.setCrownWkt(crown.polygon().toText());
             observation.setCentroidLongitude(crown.polygon().getCentroid().getX());
             observation.setCentroidLatitude(crown.polygon().getCentroid().getY());
+            if (extras != null) {
+                Extra x = extras.get(i);
+                observation.setExternalId(x.observationId());
+                observation.setCrownArea(x.crownArea());
+                observation.setVegetationIndices(x.vegetationIndices());
+            }
             observation = observations.save(observation);
 
             TreeSnapshot snapshot = new TreeSnapshot();
@@ -102,6 +124,7 @@ public class TreeMatchingService {
             snapshot.setAcquisition(acquisition);
             snapshot.setObservation(observation);
             snapshot = snapshots.save(snapshot);
+            saved.add(snapshot);
 
             Double distance = null, iou = null, matchingScore = null;
             if (matched) {
@@ -120,7 +143,48 @@ public class TreeMatchingService {
             results.add(new MatchResult(i, tree.getTreeId(), snapshot.getId(), !matched,
                     distance, iou, matchingScore));
         }
-        return new TrackingResult(acquisition.getId(), results);
+        return new Tracked(acquisition, results, saved);
+    }
+
+    /**
+     * Table 29 POST /internal/acquisitions/{acquisitionId}/observations (UUID contract). The acquisition is known when
+     * already registered; otherwise it is registered from the batch metadata (Table 23 acquisition columns) provided
+     * the batch names its parcel. The PDF defines no parcel in the batch and no other registration path, so an
+     * unregistered acquisition without parcelId is "unknown" (404, UC-03).
+     */
+    @Transactional
+    public Tracked ingest(UUID acquisitionId, UUID parcelId, LocalDate date, String source, String sourceReference,
+                          String imageReference, List<List<List<List<Double>>>> crowns, List<Extra> extras) {
+        for (Extra x : extras) {
+            if (observations.existsByExternalId(x.observationId())) {
+                throw new AcquisitionConflictException("Observation already recorded: " + x.observationId());
+            }
+        }
+        Acquisition acquisition = acquisitions.findByExternalId(acquisitionId).orElse(null);
+        if (acquisition != null) {
+            if (observations.existsByAcquisitionId(acquisition.getId())) {
+                throw new AcquisitionConflictException("Observations already recorded for acquisition " + acquisitionId);
+            }
+            if (!acquisition.getAcquisitionDate().equals(date)) {
+                throw new InvalidObservationException("acquisitionDate differs from the registered acquisition");
+            }
+        } else {
+            if (parcelId == null) throw new AcquisitionNotFoundException();
+            acquisitions.findFirstByParcelRefOrderByAcquisitionDateDesc(parcelId).ifPresent(last -> {
+                if (!date.isAfter(last.getAcquisitionDate())) {
+                    throw new AcquisitionConflictException("Acquisition date must be after " + last.getAcquisitionDate());
+                }
+            });
+            acquisition = new Acquisition();
+            acquisition.setExternalId(acquisitionId);
+            acquisition.setParcelRef(parcelId);
+            acquisition.setAcquisitionDate(date);
+            acquisition.setSource(source);
+            acquisition.setSourceReference(sourceReference);
+            acquisition.setImageReference(imageReference);
+        }
+        UUID parcel = acquisition.getParcelRef();
+        return track(acquisition, date, crowns, trees.findByParcelRef(parcel), t -> t.setParcelRef(parcel), extras);
     }
 
     @Transactional(readOnly = true)

@@ -71,6 +71,8 @@ export interface AnalysisJobResponse {
   dateTo: string;
   status: AnalysisStatus;
   createdAt: string;
+  /** Business outcome of the job (e.g. "no image available"); present on the real Change Analysis API. */
+  statusMessage?: string | null;
 }
 
 /** Documented, with illustrative indicators (§5.3). */

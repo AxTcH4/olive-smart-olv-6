@@ -18,6 +18,16 @@ public class Parcel {
     @GeneratedValue(strategy = GenerationType.IDENTITY)
     private Long id;
 
+    /** Public identifier (UUID) used in the API and by the other services; the numeric id stays internal. */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.CHAR)
+    @Column(length = 36, unique = true, columnDefinition = "CHAR(36)")
+    private java.util.UUID publicId = java.util.UUID.randomUUID();
+
+    /** UUID of the owner (the JWT subject), as ParcelDTO.userId expects it. */
+    @org.hibernate.annotations.JdbcTypeCode(org.hibernate.type.SqlTypes.CHAR)
+    @Column(length = 36, columnDefinition = "CHAR(36)")
+    private java.util.UUID ownerPublicId;
+
     @Column(nullable = false)
     private Long ownerId;
 

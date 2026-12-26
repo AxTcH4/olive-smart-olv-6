@@ -1,15 +1,42 @@
+# Local stack: `docker compose -f ifra/docker-compose.yaml up -d --build gateway` (needs ifra/.env, see ../.env.example).
+# The Java services use ifra/Dockerfile.service with jars built on the host first, one service at a time:
+#   cd backend/<service> && JAVA_HOME=/usr/lib/jvm/temurin-25-jdk ./mvnw -o -DskipTests package
+# `up gateway` also starts mysql, eureka, user-service, tree-tracking, decline-risk and field-inspection;
+# rabbitmq is not needed (Decline Risk runs with MESSAGING_ENABLED=false). Stop with `docker compose -f ifra/docker-compose.yaml stop`.
+x-java: &java
+  build:
+    context: ../backend
+    dockerfile: ../ifra/Dockerfile.service
+    args:
+      JAVA_IMAGE: ${JAVA_IMAGE:-eclipse-temurin:25-jre}
+  restart: "no"
+
+x-env: &common-env
+  # small heaps: the Docker VM is shared with the observability stack
+  JAVA_TOOL_OPTIONS: "-Xmx160m -Xss512k -XX:+UseSerialGC -XX:TieredStopAtLevel=1"
+  EUREKA_CLIENT_SERVICEURL_DEFAULTZONE: http://eureka:8761/eureka/
+  EUREKA_URL: http://eureka:8761/eureka/
+  EUREKA_INSTANCE_PREFERIPADDRESS: "true"
+
 services:
   mysql:
-    image: mysql:8.0
+    image: mysql:${MYSQL_IMAGE_TAG:-8.0}
     container_name: olivesmart-mysql
     restart: unless-stopped
     environment:
       MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD}
+      # No SQL init script: Field Inspection gets a least-privilege user on its own database through the image,
+      # the other databases are created by the services' JDBC URLs (createDatabaseIfNotExist=true)
+      # and every table by Hibernate (ddl-auto=update)
+      MYSQL_DATABASE: field_inspection_db
+      MYSQL_USER: ${FI_DB_USER:-fi_app}
+      MYSQL_PASSWORD: ${FI_DB_PASSWORD:-}
+    # small footprint for a local demo stack
+    command: ["--performance_schema=OFF", "--innodb-buffer-pool-size=64M", "--max-connections=60"]
     ports:
       - "${MYSQL_PORT:-3306}:3306"
     volumes:
       - mysql-data:/var/lib/mysql
-      - ./mysql/init.sql:/docker-entrypoint-initdb.d/init.sql:ro
     healthcheck:
       test: ["CMD", "mysqladmin", "ping", "-h", "localhost", "-p${MYSQL_ROOT_PASSWORD}"]
       interval: 10s
@@ -36,6 +63,115 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
+
+  eureka:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: eureka-server/target/eureka-server-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment: *common-env
+    ports: ["127.0.0.1:${DEMO_EUREKA_PORT:-8761}:8761"]
+    healthcheck: &tcp8761
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8761'"]
+      interval: 5s
+      timeout: 3s
+      retries: 40
+      start_period: 20s
+    mem_limit: 300m
+
+  user-service:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: user-service/target/user-service-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/user_db?createDatabaseIfNotExist=true
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?set it in ifra/.env (see ../.env.example)}
+    depends_on: {mysql: {condition: service_healthy}, eureka: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8081'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 330m
+
+  tree-tracking:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: tree-tracking-service/target/tree-tracking-service-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment:
+      <<: *common-env
+      SPRING_DATASOURCE_URL: jdbc:mysql://mysql:3306/tree_tracking_db?createDatabaseIfNotExist=true
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+    depends_on: {mysql: {condition: service_healthy}, eureka: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8086'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 330m
+
+  decline-risk:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: decline-risk-service/target/decline-risk-service-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment:
+      <<: *common-env
+      SPRING_PROFILES_ACTIVE: stub          # demo only: Tree Tracking's GET /api/trees/{id} does not exist yet
+      MESSAGING_ENABLED: "false"            # demo only: RabbitMQ is not needed for this flow
+      DECLINE_RISK_DB_URL: jdbc:mysql://mysql:3306/decline_risk_db?createDatabaseIfNotExist=true&serverTimezone=UTC
+      MYSQL_ROOT_PASSWORD: ${MYSQL_ROOT_PASSWORD:?}
+    # /internal/** is not routed by the Gateway; published on loopback only so the demo can seed risk data
+    ports: ["127.0.0.1:${DEMO_DECLINE_RISK_PORT:-18084}:8084"]
+    depends_on: {mysql: {condition: service_healthy}, eureka: {condition: service_healthy}}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8084'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 330m
+
+  field-inspection:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: field-inspection-service/target/field_inspection_service-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment:
+      <<: *common-env
+      FI_DB_URL: jdbc:mysql://mysql:3306/field_inspection_db
+      FI_DB_USERNAME: fi_app
+      FI_DB_PASSWORD: ${FI_DB_PASSWORD:?}
+      JWT_SECRET: ${JWT_SECRET:?set it in ifra/.env (see ../.env.example)}
+      OLIVESMART_SECURITY_ENABLED: "true"
+      TRACING_SAMPLING_PROBABILITY: "0"
+    depends_on:
+      mysql: {condition: service_healthy}
+      eureka: {condition: service_healthy}
+      decline-risk: {condition: service_healthy}
+      tree-tracking: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8085'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 330m
+
+  gateway:
+    <<: *java
+    build: {context: ../backend, dockerfile: ../ifra/Dockerfile.service, args: {JAR_FILE: gateway/target/gateway-0.0.1-SNAPSHOT.jar, JAVA_IMAGE: "${JAVA_IMAGE:-eclipse-temurin:25-jre}"}}
+    environment:
+      <<: *common-env
+      JWT_SECRET: ${JWT_SECRET:?set it in ifra/.env (see ../.env.example)}
+    ports: ["127.0.0.1:${DEMO_GATEWAY_PORT:-8080}:8080"]
+    depends_on:
+      eureka: {condition: service_healthy}
+      user-service: {condition: service_healthy}
+      field-inspection: {condition: service_healthy}
+    healthcheck:
+      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
+      interval: 5s
+      timeout: 3s
+      retries: 60
+      start_period: 30s
+    mem_limit: 330m
 
 volumes:
   mysql-data:

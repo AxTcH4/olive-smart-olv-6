@@ -23,6 +23,7 @@ public class SecurityConfig {
         return http
                 .csrf(ServerHttpSecurity.CsrfSpec::disable)
                 .authorizeExchange(auth -> auth
+                        .pathMatchers(org.springframework.http.HttpMethod.OPTIONS).permitAll() // CORS preflight, answered by globalcors
                         .pathMatchers("/api/auth/**", "/actuator/health").permitAll()
                         .anyExchange().authenticated())
                 .exceptionHandling(e -> e

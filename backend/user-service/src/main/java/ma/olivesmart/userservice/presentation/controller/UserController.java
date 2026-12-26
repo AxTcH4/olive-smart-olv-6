@@ -20,7 +20,7 @@ public class UserController {
 
     @GetMapping("/me")
     public ResponseEntity<ApiResponse<UserResponse>> me(@AuthenticationPrincipal Jwt jwt) {
-        var user = userService.getById(Long.valueOf(jwt.getSubject()));
+        var user = userService.getById(((Number) jwt.getClaim("uid")).longValue());
         return ResponseEntity.ok(ApiResponse.success("User retrieved successfully", UserResponse.from(user)));
     }
 }

@@ -26,7 +26,7 @@ public class ParcelController {
     @PostMapping
     public ResponseEntity<ApiResponse<ParcelResponse>> create(@AuthenticationPrincipal Jwt jwt,
                                                               @Valid @RequestBody ParcelRequest request) {
-        Parcel parcel = parcelService.create(userId(jwt), request.name(), request.description(),
+        Parcel parcel = parcelService.create(userId(jwt), java.util.UUID.fromString(jwt.getSubject()), request.name(), request.description(),
                 request.geometry().coordinates());
         return ResponseEntity.status(HttpStatus.CREATED)
                 .body(ApiResponse.success("Parcel created successfully", ParcelResponse.from(parcel)));
@@ -41,14 +41,14 @@ public class ParcelController {
 
     @GetMapping("/{id}")
     public ResponseEntity<ApiResponse<ParcelResponse>> get(@AuthenticationPrincipal Jwt jwt,
-                                                           @PathVariable Long id) {
+                                                           @PathVariable java.util.UUID id) {
         Parcel parcel = parcelService.get(id, userId(jwt), isAdmin(jwt));
         return ResponseEntity.ok(ApiResponse.success("Parcel retrieved successfully", ParcelResponse.from(parcel)));
     }
 
     @PutMapping("/{id}")
     public ResponseEntity<ApiResponse<ParcelResponse>> update(@AuthenticationPrincipal Jwt jwt,
-                                                              @PathVariable Long id,
+                                                              @PathVariable java.util.UUID id,
                                                               @Valid @RequestBody ParcelRequest request) {
         Parcel parcel = parcelService.update(id, userId(jwt), isAdmin(jwt), request.name(),
                 request.description(), request.geometry().coordinates());
@@ -56,13 +56,13 @@ public class ParcelController {
     }
 
     @DeleteMapping("/{id}")
-    public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable Long id) {
+    public ResponseEntity<Void> delete(@AuthenticationPrincipal Jwt jwt, @PathVariable java.util.UUID id) {
         parcelService.delete(id, userId(jwt), isAdmin(jwt));
         return ResponseEntity.noContent().build();
     }
 
     private static Long userId(Jwt jwt) {
-        return Long.valueOf(jwt.getSubject());
+        return ((Number) jwt.getClaim("uid")).longValue();
     }
 
     private static boolean isAdmin(Jwt jwt) {

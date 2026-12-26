@@ -9,7 +9,31 @@ spring:
     gateway:
       server:
         webflux:
+          # CORS for the browser frontend (origins configurable through CORS_ALLOWED_ORIGINS, default: local dev)
+          globalcors:
+            cors-configurations:
+              '[/**]':
+                allowedOrigins: ${CORS_ALLOWED_ORIGINS:http://localhost:3001,http://localhost:3000}
+                allowedMethods: GET,POST,PUT,PATCH,DELETE,OPTIONS
+                allowedHeaders: "*"
+                maxAge: 3600
           routes:
+            # Field Inspection en premier (order: -10) : /api/trees/*/inspections serait sinon capture par
+            # /api/trees/** de tree-tracking-service (rapport, tableau 32)
+            - id: field-inspection-service
+              uri: lb://FIELD-INSPECTION-SERVICE
+              order: -10
+              predicates:
+                - Path=/api/inspections/**,/api/inspection-missions/**,/api/reference-data/inspections,/api/trees/*/inspections
+
+            # GET /api/parcels/{id}/trees (tableau 29) appartient a tree-tracking-service : sans cette route,
+            # /api/parcels/** de user-service la capturerait
+            - id: tree-tracking-parcel-trees
+              uri: lb://TREE-TRACKING-SERVICE
+              order: -10
+              predicates:
+                - Path=/api/parcels/*/trees
+
             # Decline Risk avant user-service et tree-tracking-service : /api/parcels/** et /api/trees/**
             # captureraient sinon les risques d'une parcelle ou d'un arbre (rapport, tableau 31)
             - id: decline-risk-service

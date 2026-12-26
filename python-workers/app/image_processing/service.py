@@ -42,6 +42,7 @@ def process(job_id: UUID, request: ProcessingJobRequest, yolo: yolo_crowns.YoloM
     directory = job_store.job_dir(job_id)
     batches, stored, warnings = [], [], []
 
+    invalid_outlines = 0
     for acq in sorted(request.acquisitions, key=lambda a: a.acquisition_date):
         path, bands = imagery.resolve_image(acq, geometry, directory)
         info = raster.describe(path, bands)
@@ -61,6 +62,10 @@ def process(job_id: UUID, request: ProcessingJobRequest, yolo: yolo_crowns.YoloM
             ring_lon, ring_lat = raster.to_wgs84(info.crs, ring_x, ring_y)
             ring = [[round(a, 8), round(b, 8)] for a, b in zip(ring_lon, ring_lat)]
             ring.append(ring[0])
+            ring = _valid_ring(ring)
+            if ring is None:
+                invalid_outlines += 1
+                continue
             mask = np.zeros(exg.shape, np.uint8)
             local = (crown["contour"] - [window.col_off, window.row_off]).round().astype(np.int32)
             cv2.fillPoly(mask, [local], 1)
@@ -87,12 +92,34 @@ def process(job_id: UUID, request: ProcessingJobRequest, yolo: yolo_crowns.YoloM
                        "path": str(path), "bands": list(info.rgb_bands), "crs": info.crs, "gsdM": info.gsd_m,
                        "detector": detector, "observations": internal})
 
+    if invalid_outlines:
+        warnings.append(f"{invalid_outlines} contour(s) de couronne non valides (auto-intersection) ignorés.")
     if any(b.detector == "opencv_dog" for b in batches):
         warnings.append("Couronnes détectées par la méthode OpenCV de référence (F1 0,48 sur le Test OQDS) : "
                         "une partie des arbres n'est pas détectée.")
     job_store.save_processing(job_id, {"parcelId": str(request.parcel_id), "parcelGeometry": geometry,
                                        "acquisitions": stored})
     return ProcessingJobResult(job_id=job_id, batches=batches, warnings=warnings)
+
+
+def _valid_ring(ring):
+    """Contour GeoJSON valide après arrondi (auto-intersections réparées, plus grand polygone conservé) ou None."""
+    from shapely.geometry import Polygon
+    from shapely.validation import make_valid
+
+    def rounded(poly):
+        return Polygon([(round(x, 8), round(y, 8)) for x, y in poly.exterior.coords])
+
+    poly = Polygon(ring)
+    for _ in range(3):
+        if poly.is_valid and poly.area > 0:
+            return [[x, y] for x, y in poly.exterior.coords]
+        fixed = make_valid(poly)
+        parts = [g for g in getattr(fixed, "geoms", [fixed]) if g.geom_type == "Polygon" and g.area > 0]
+        if not parts:
+            return None
+        poly = rounded(max(parts, key=lambda g: g.area))
+    return None
 
 
 def _detect(info: raster.RasterInfo, parcel, yolo):

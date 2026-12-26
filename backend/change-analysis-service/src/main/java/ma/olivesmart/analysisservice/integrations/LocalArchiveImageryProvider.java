@@ -19,19 +19,30 @@ import java.util.Map;
 public class LocalArchiveImageryProvider implements ImageryProviderClient {
 
     private final ImageryProperties properties;
+    private final ma.olivesmart.analysisservice.repositories.UploadedImageRepository uploadedImages;
 
-    public LocalArchiveImageryProvider(ImageryProperties properties) {
+    public LocalArchiveImageryProvider(ImageryProperties properties,
+                                       ma.olivesmart.analysisservice.repositories.UploadedImageRepository uploadedImages) {
         this.properties = properties;
+        this.uploadedImages = uploadedImages;
     }
 
     @Override
     public List<AcquisitionCandidate> findAcquisitions(Map<String, Object> parcelGeometry, LocalDate dateFrom, LocalDate dateTo) {
-        return properties.getLocalArchive().stream()
+        List<AcquisitionCandidate> found = new java.util.ArrayList<>(properties.getLocalArchive().stream()
                 .filter(image -> !image.getDate().isBefore(dateFrom) && !image.getDate().isAfter(dateTo))
-                .sorted(Comparator.comparing(ImageryProperties.LocalImage::getDate))
                 .map(image -> new AcquisitionCandidate("LOCAL_ARCHIVE",
                         image.getReference() != null ? image.getReference() : image.getPath(),
                         image.getDate(), image.getPath()))
-                .toList();
+                .toList());
+        // images deposees par l'utilisateur dont l'emprise recouvre la parcelle (le worker verifie la couverture exacte)
+        double[] parcel = ma.olivesmart.analysisservice.services.UploadedImageService.bbox(parcelGeometry);
+        uploadedImages.findByAcquisitionDateBetweenOrderByAcquisitionDate(dateFrom, dateTo).stream()
+                .filter(i -> i.getMinLon() <= parcel[2] && i.getMaxLon() >= parcel[0]
+                        && i.getMinLat() <= parcel[3] && i.getMaxLat() >= parcel[1])
+                .forEach(i -> found.add(new AcquisitionCandidate("LOCAL_ARCHIVE", i.getSourceReference() + "#" + i.getId(),
+                        i.getAcquisitionDate(), i.getImageReference())));
+        found.sort(Comparator.comparing(AcquisitionCandidate::acquisitionDate));
+        return found;
     }
 }

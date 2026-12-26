@@ -86,7 +86,8 @@ class AnalysisJobApiTest {
             ProcessingJobRequestDTO request = inv.getArgument(1);
             List<ObservationBatchDTO> batches = request.acquisitions().stream()
                     .map(a -> new ObservationBatchDTO(a.acquisitionId(), a.acquisitionDate(), a.source(), a.sourceReference(),
-                            a.imageReference(), "opencv-dog", List.of()))
+                            a.imageReference(), "opencv-dog", List.of(new ma.olivesmart.analysisservice.integrations.dto.ObservationDTO(
+                            UUID.randomUUID(), null, java.util.Map.of(), 1.0, java.util.Map.of()))))
                     .toList();
             return ok(new ProcessingResultDTO(inv.getArgument(0), batches, List.of()));
         });
@@ -190,13 +191,14 @@ class AnalysisJobApiTest {
                 .when(imageryProvider).findAcquisitions(any(), any(), any());
         String jobId = createJob("2019-01-01", "2019-12-31");
         String result = waitForEnd(jobId);
-        // rapport, UC-01 : résultat métier explicite, pas un échec
+        // rapport, UC-01 : résultat métier explicite, pas un échec ; l'image unique est tout de même analysée (détection et suivi)
         assertThat((String) JsonPath.read(result, "$.data.status")).isEqualTo("COMPLETED");
-        assertThat((String) JsonPath.read(result, "$.data.statusMessage")).contains("Une seule image");
+        assertThat((String) JsonPath.read(result, "$.data.statusMessage")).contains("détecté(s)").contains("Une seule image");
         mvc.perform(get("/api/tree-changes/jobs/{id}/results", jobId))
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$.data.length()").value(0));
-        verify(imageProcessingClient, never()).process(any(), any());
+        verify(imageProcessingClient).process(any(), any());
+        verify(changeDetectionClient, never()).detect(any());
     }
 
     @Test

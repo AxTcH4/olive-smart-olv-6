@@ -39,13 +39,14 @@ public class AuthService {
         return userRepository.save(user);
     }
 
-    @Transactional(readOnly = true)
+    @Transactional
     public LoginResult login(String email, String rawPassword) {
         User user = userRepository.findByEmail(email.trim().toLowerCase())
                 .orElseThrow(InvalidCredentialsException::new);
         if (!passwordEncoder.matches(rawPassword, user.getPasswordHash())) {
             throw new InvalidCredentialsException();
         }
+        if (user.getPublicId() == null) { user.setPublicId(java.util.UUID.randomUUID()); userRepository.save(user); }
         return new LoginResult(user, jwtService.generateToken(user), jwtService.getExpirationSeconds());
     }
 }
