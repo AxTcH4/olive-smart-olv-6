@@ -9,6 +9,7 @@ public final class ErrorCodes {
     public static final String MALFORMED_REQUEST = "MALFORMED_REQUEST";
     public static final String UNSUPPORTED_MEDIA_TYPE = "UNSUPPORTED_MEDIA_TYPE";
     public static final String UNAUTHENTICATED = "UNAUTHENTICATED";
+    public static final String INVALID_IDENTITY = "INVALID_IDENTITY";
 
     private ErrorCodes() {}
 }

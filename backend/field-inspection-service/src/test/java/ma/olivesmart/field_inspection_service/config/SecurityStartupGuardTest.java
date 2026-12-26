@@ -46,6 +46,38 @@ class SecurityStartupGuardTest {
                 .isInstanceOf(IllegalStateException.class);
     }
 
+    private static final String SECRET = "g-" + java.util.UUID.randomUUID() + java.util.UUID.randomUUID();
+
+    @Test void hs256SecretAloneIsAValidVerificationSource() {
+        assertThatCode(() -> SecurityStartupGuard.validate("true", List.of("prod"), null, null, SECRET)).doesNotThrowAnyException();
+        assertThatCode(() -> SecurityStartupGuard.validate(null, List.of(), "", " ", SECRET)).doesNotThrowAnyException();
+    }
+
+    @Test void missingOrBlankSecretWithNoOtherSourceIsRefused() {
+        assertThatThrownBy(() -> SecurityStartupGuard.validate("true", List.of("prod"), null, null, null))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("JWT_SECRET");
+        assertThatThrownBy(() -> SecurityStartupGuard.validate("true", List.of("prod"), null, null, "   "))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("verification source");
+    }
+
+    @Test void tooShortSecretIsRefusedWithoutEchoingIt() {
+        String shortSecret = "short-" + java.util.UUID.randomUUID().toString().substring(0, 8);
+        assertThatThrownBy(() -> SecurityStartupGuard.validate("true", List.of("prod"), null, null, shortSecret))
+                .isInstanceOf(IllegalStateException.class)
+                .hasMessageContaining("at least 32 bytes").hasMessageNotContaining(shortSecret);
+    }
+
+    @Test void secretTogetherWithJwkOrIssuerIsAmbiguousAndRefused() {
+        assertThatThrownBy(() -> SecurityStartupGuard.validate("true", List.of("prod"), JWKS, null, SECRET))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("not both").hasMessageNotContaining(SECRET);
+        assertThatThrownBy(() -> SecurityStartupGuard.validate("true", List.of("prod"), null, "https://issuer.example", SECRET))
+                .isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test void secretIsNotInspectedWhenInsecureModeIsLegitimatelyOn() {
+        assertThatCode(() -> SecurityStartupGuard.validate("false", List.of("local"), null, null, "too-short")).doesNotThrowAnyException();
+    }
+
     @Test void permittedStartups() {
         assertThatCode(() -> SecurityStartupGuard.validate("false", List.of("local"), null, null)).doesNotThrowAnyException();
         assertThatCode(() -> SecurityStartupGuard.validate("false", List.of("test"), null, null)).doesNotThrowAnyException();

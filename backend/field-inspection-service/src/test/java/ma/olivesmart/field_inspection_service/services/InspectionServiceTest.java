@@ -29,6 +29,7 @@ class InspectionServiceTest {
             new InspectionService(missions, inspections, query, risk, tree, new InspectionMapper(), clock);
 
     private static final UUID TREE = UUID.randomUUID();
+    private static final UUID USER = UUID.randomUUID();
 
     private static CreateInspectionRequest req(UUID mission, UUID riskId) {
         return new CreateInspectionRequest(mission, TREE, riskId, TreeCondition.MORT, "dry",
@@ -37,8 +38,9 @@ class InspectionServiceTest {
 
     @Test void missionStartsPlannedAndIsSaved() {
         when(missions.save(any())).thenAnswer(i -> i.getArgument(0));
-        MissionResponse r = service.createMission(new CreateMissionRequest("Block A", null));
+        MissionResponse r = service.createMission(new CreateMissionRequest("Block A", null), USER);
         assertThat(r.status()).isEqualTo(MissionStatus.PLANNED);
+        assertThat(r.createdBy()).isEqualTo(USER);
         assertThat(r.title()).isEqualTo("Block A");
     }
 
@@ -50,7 +52,8 @@ class InspectionServiceTest {
     @Test void inspectionWithoutMissionOrRiskIsAccepted() {
         when(tree.exists(TREE)).thenReturn(true);
         when(inspections.save(any())).thenAnswer(i -> i.getArgument(0));
-        InspectionResponse r = service.createInspection(req(null, null));
+        InspectionResponse r = service.createInspection(req(null, null), USER);
+        assertThat(r.inspectorId()).isEqualTo(USER);
         assertThat(r.missionId()).isNull();
         assertThat(r.riskAnalysisId()).isNull();
         assertThat(r.confirmedCondition()).isEqualTo(TreeCondition.MORT); // from the request, never inferred
@@ -61,7 +64,7 @@ class InspectionServiceTest {
 
     @Test void givenMissionMustExist() {
         when(missions.findById(any())).thenReturn(Optional.empty());
-        assertThatThrownBy(() -> service.createInspection(req(UUID.randomUUID(), null)))
+        assertThatThrownBy(() -> service.createInspection(req(UUID.randomUUID(), null), USER))
                 .isInstanceOf(ResourceNotFoundException.class);
         verifyNoInteractions(tree);
         verify(inspections, never()).save(any());
@@ -69,14 +72,14 @@ class InspectionServiceTest {
 
     @Test void unknownTreeIs404AndNothingIsWritten() {
         when(tree.exists(TREE)).thenReturn(false);
-        assertThatThrownBy(() -> service.createInspection(req(null, UUID.randomUUID())))
+        assertThatThrownBy(() -> service.createInspection(req(null, UUID.randomUUID()), USER))
                 .isInstanceOf(ResourceNotFoundException.class);
         verify(inspections, never()).save(any());
     }
 
     @Test void upstreamFailureWritesNothing() {
         when(tree.exists(TREE)).thenThrow(new UpstreamUnavailableException("down", null));
-        assertThatThrownBy(() -> service.createInspection(req(null, null))).isInstanceOf(UpstreamUnavailableException.class);
+        assertThatThrownBy(() -> service.createInspection(req(null, null), USER)).isInstanceOf(UpstreamUnavailableException.class);
         verify(inspections, never()).save(any());
         verifyNoMoreInteractions(inspections);
     }

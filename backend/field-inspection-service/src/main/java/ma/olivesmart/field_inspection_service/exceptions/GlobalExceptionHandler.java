@@ -23,6 +23,11 @@ public class GlobalExceptionHandler {
         return body(HttpStatus.NOT_FOUND, e.getMessage(), ErrorCodes.NOT_FOUND);
     }
 
+    @ExceptionHandler(InvalidIdentityException.class)
+    ResponseEntity<ApiResponse<Void>> invalidIdentity(InvalidIdentityException e) {
+        return body(HttpStatus.UNAUTHORIZED, e.getMessage(), ErrorCodes.INVALID_IDENTITY);
+    }
+
     @ExceptionHandler(ConflictException.class)
     ResponseEntity<ApiResponse<Void>> conflict(ConflictException e) {
         return body(HttpStatus.CONFLICT, e.getMessage(), ErrorCodes.CONFLICT);

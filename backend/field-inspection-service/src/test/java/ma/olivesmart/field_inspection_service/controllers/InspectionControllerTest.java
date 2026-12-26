@@ -40,7 +40,7 @@ class InspectionControllerTest {
 
     @Test void createMissionReturns201() throws Exception {
         UUID id = UUID.randomUUID();
-        when(service.createMission(any())).thenReturn(new MissionResponse(id, "A", MissionStatus.PLANNED, null, null));
+        when(service.createMission(any(), any())).thenReturn(new MissionResponse(id, "A", MissionStatus.PLANNED, null, null));
         mvc.perform(post("/api/inspection-missions").contentType(MediaType.APPLICATION_JSON).content("{\"title\":\"A\"}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PLANNED"));
     }
@@ -62,7 +62,7 @@ class InspectionControllerTest {
     }
 
     @Test void createInspectionReturns201WithOptionalLinks() throws Exception {
-        when(service.createInspection(any())).thenReturn(new InspectionResponse(UUID.randomUUID(), null, TREE, null, null,
+        when(service.createInspection(any(), any())).thenReturn(new InspectionResponse(UUID.randomUUID(), null, TREE, null, null,
                 TreeCondition.SAIN, null, Instant.parse("2026-12-25T10:00:00Z"), List.of()));
         mvc.perform(post("/api/inspections").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"SAIN\"}"))
@@ -98,7 +98,7 @@ class InspectionControllerTest {
     }
 
     @Test void createInspectionUnknownTreeIs404() throws Exception {
-        when(service.createInspection(any())).thenThrow(new ResourceNotFoundException("Tree not found"));
+        when(service.createInspection(any(), any())).thenThrow(new ResourceNotFoundException("Tree not found"));
         mvc.perform(post("/api/inspections").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"MORT\"}"))
                 .andExpect(status().isNotFound());
@@ -112,7 +112,7 @@ class InspectionControllerTest {
     }
 
     @Test void conflictMapsTo409() throws Exception {
-        when(service.createInspection(any())).thenThrow(new ConflictException("inconsistent"));
+        when(service.createInspection(any(), any())).thenThrow(new ConflictException("inconsistent"));
         mvc.perform(post("/api/inspections").contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"MORT\"}"))
                 .andExpect(status().isConflict());

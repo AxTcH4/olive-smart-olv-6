@@ -40,6 +40,9 @@ public class FeignTreeTrackingClient implements TreeTrackingClient {
     private boolean remoteExists(UUID treeId) {
         try (feign.Response response = api.history(treeId)) {
             if (response.status() >= 200 && response.status() < 300) return true;
+            // The Feign API returns a feign.Response, so a 404 is not thrown as FeignException.NotFound:
+            // it is Tree Tracking's business answer "unknown tree" (Table 29), not an upstream failure.
+            if (response.status() == 404) return false;
             throw new UpstreamUnavailableException("Tree Tracking returned status " + response.status(), null);
         }
     }

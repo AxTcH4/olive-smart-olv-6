@@ -46,9 +46,10 @@ public class InspectionService {
         this.clock = clock;
     }
 
-    public MissionResponse createMission(CreateMissionRequest request) {
+    /** @param createdBy the authenticated user's UUID, or null when security is off. */
+    public MissionResponse createMission(CreateMissionRequest request, UUID createdBy) {
         InspectionMission saved = missions.save(InspectionMission.create(
-                request.title(), request.plannedAt(), MissionDefaults.INITIAL_STATUS, null));
+                request.title(), request.plannedAt(), MissionDefaults.INITIAL_STATUS, createdBy));
         return mapper.toResponse(saved);
     }
 
@@ -58,14 +59,15 @@ public class InspectionService {
                 .orElseThrow(() -> new ResourceNotFoundException("Mission not found: " + missionId)));
     }
 
-    public InspectionResponse createInspection(CreateInspectionRequest request) {
+    /** @param inspectorId the authenticated user's UUID, or null when security is off. */
+    public InspectionResponse createInspection(CreateInspectionRequest request, UUID inspectorId) {
         InspectionMission mission = null;
         if (request.missionId() != null) {
             mission = missions.findById(request.missionId())
                     .orElseThrow(() -> new ResourceNotFoundException("Mission not found: " + request.missionId()));
         }
         requireTree(request.treeId());
-        TreeInspection inspection = TreeInspection.create(mission, request.treeId(), request.riskAnalysisId(), null,
+        TreeInspection inspection = TreeInspection.create(mission, request.treeId(), request.riskAnalysisId(), inspectorId,
                 request.confirmedCondition(), request.notes(), Instant.now(clock));
         if (request.photos() != null) {
             request.photos().forEach(p -> inspection.addPhoto(p.storageReference(), p.capturedAt()));

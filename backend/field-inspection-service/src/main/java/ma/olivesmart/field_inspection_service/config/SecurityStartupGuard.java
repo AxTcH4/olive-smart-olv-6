@@ -32,15 +32,25 @@ public class SecurityStartupGuard implements InitializingBean {
         validate(env.getProperty("olivesmart.security.enabled"),
                 List.of(env.getActiveProfiles()),
                 env.getProperty("spring.security.oauth2.resourceserver.jwt.jwk-set-uri"),
-                env.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"));
+                env.getProperty("spring.security.oauth2.resourceserver.jwt.issuer-uri"),
+                env.getProperty(JwtDecoderConfig.SECRET_PROPERTY));
         if ("false".equalsIgnoreCase(env.getProperty("olivesmart.security.enabled", "true").trim())) {
             log.warn("##### SECURITY DISABLED (profile {}) - never use outside local development #####",
                     Arrays.toString(env.getActiveProfiles()));
         }
     }
 
-    /** Pure, testable rule set. Throws IllegalStateException to abort startup. */
+    /** Rule set without an HS256 secret, kept for callers that only know the JWK or issuer sources. */
     static void validate(String enabledRaw, List<String> profiles, String jwkSetUri, String issuerUri) {
+        validate(enabledRaw, profiles, jwkSetUri, issuerUri, null);
+    }
+
+    /**
+     * Pure, testable rule set. Throws IllegalStateException to abort startup.
+     * Exactly one verification source is required when security is enabled: the HS256 shared secret (JWT_SECRET)
+     * or a JWK set / issuer URI. The secret value is never put in a message.
+     */
+    static void validate(String enabledRaw, List<String> profiles, String jwkSetUri, String issuerUri, String jwtSecret) {
         boolean prod = profiles.stream().anyMatch(PRODUCTION::contains);
         boolean insecureOk = profiles.stream().anyMatch(INSECURE_ALLOWED::contains);
         String raw = enabledRaw == null || enabledRaw.isBlank() ? "true" : enabledRaw.trim();
@@ -56,10 +66,19 @@ public class SecurityStartupGuard implements InitializingBean {
             if (!insecureOk) throw new IllegalStateException("Security can only be disabled under the 'local' or 'test' profile");
             return;
         }
-        boolean hasSource = (jwkSetUri != null && !jwkSetUri.isBlank()) || (issuerUri != null && !issuerUri.isBlank());
-        if (!hasSource) {
+        boolean hasPublicSource = (jwkSetUri != null && !jwkSetUri.isBlank()) || (issuerUri != null && !issuerUri.isBlank());
+        boolean hasSecret = jwtSecret != null && !jwtSecret.isBlank();
+        if (!hasPublicSource && !hasSecret) {
             throw new IllegalStateException("Security is enabled but no JWT verification source is configured "
-                    + "(jwk-set-uri or issuer-uri)");
+                    + "(JWT_SECRET for HS256, or jwk-set-uri / issuer-uri)");
+        }
+        if (hasPublicSource && hasSecret) {
+            throw new IllegalStateException("Ambiguous JWT verification: configure either JWT_SECRET (HS256) "
+                    + "or jwk-set-uri / issuer-uri, not both");
+        }
+        if (hasSecret && jwtSecret.getBytes(java.nio.charset.StandardCharsets.UTF_8).length < JwtDecoderConfig.MIN_SECRET_BYTES) {
+            throw new IllegalStateException("JWT_SECRET is too short: HS256 requires at least "
+                    + JwtDecoderConfig.MIN_SECRET_BYTES + " bytes");
         }
     }
 }

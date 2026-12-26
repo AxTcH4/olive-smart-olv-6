@@ -27,7 +27,7 @@ public class InspectionMission {
     @Column(name = "planned_at")
     private Instant plannedAt;
 
-    /** Plain reference to the user (no cross-service FK). Null until identity extraction is specified (U4). */
+    /** Plain reference to the user (no cross-service FK). Set from the JWT subject (UUID); null only when security is off. */
     @Column(name = "created_by", length = 36)
     @JdbcTypeCode(SqlTypes.CHAR)
     private UUID createdBy;

@@ -41,6 +41,12 @@ class FieldInspectionServiceApplicationTests {
     @MockitoBean RiskCandidatesClient risk;
 
     private static final UUID TREE = UUID.randomUUID();
+    private static final UUID USER = UUID.randomUUID();
+
+    /** A token as the corrected User Service will issue it: the subject is the user's UUID. */
+    private static org.springframework.test.web.servlet.request.RequestPostProcessor user() {
+        return jwt().jwt(j -> j.subject(USER.toString()));
+    }
 
     @BeforeEach void clean() { inspections.deleteAll(); missions.deleteAll(); } // test database only (TestDatabaseGuard)
 
@@ -50,16 +56,18 @@ class FieldInspectionServiceApplicationTests {
 
     @Test void endToEndFlowOnMySql() throws Exception {
         when(tree.exists(any())).thenReturn(true);
-        MvcResult m = mvc.perform(post("/api/inspection-missions").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+        MvcResult m = mvc.perform(post("/api/inspection-missions").with(user()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"title\":\"Block A\",\"plannedAt\":\"2026-12-30T08:00:00Z\"}"))
-                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PLANNED")).andReturn();
+                .andExpect(status().isCreated()).andExpect(jsonPath("$.status").value("PLANNED"))
+                .andExpect(jsonPath("$.createdBy").value(USER.toString())).andReturn();
         String missionId = com.jayway.jsonpath.JsonPath.read(m.getResponse().getContentAsString(), "$.id");
 
         mvc.perform(get("/api/inspection-missions/" + missionId).with(jwt())).andExpect(status().isOk());
-        mvc.perform(post("/api/inspections").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/inspections").with(user()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"missionId\":\"" + missionId + "\",\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"MORT\","
                                 + "\"photos\":[{\"storageReference\":\"s3://p\"}]}"))
                 .andExpect(status().isCreated()).andExpect(jsonPath("$.photos[0].storageReference").value("s3://p"))
+                .andExpect(jsonPath("$.inspectorId").value(USER.toString()))
                 .andExpect(jsonPath("$.missionId").value(missionId));
         mvc.perform(get("/api/trees/" + TREE + "/inspections").with(jwt())).andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].confirmedCondition").value("MORT"));
@@ -71,7 +79,7 @@ class FieldInspectionServiceApplicationTests {
     @Test void unknownMissionIs404AndUnknownTreeIs404() throws Exception {
         mvc.perform(get("/api/inspection-missions/" + UUID.randomUUID()).with(jwt())).andExpect(status().isNotFound());
         when(tree.exists(any())).thenReturn(false);
-        mvc.perform(post("/api/inspections").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/inspections").with(user()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"SAIN\"}"))
                 .andExpect(status().isNotFound());
         assertThat(inspections.count()).isZero();
@@ -79,7 +87,7 @@ class FieldInspectionServiceApplicationTests {
 
     @Test void siblingDownGives503AndNoRowIsWritten() throws Exception {
         when(tree.exists(any())).thenThrow(new UpstreamUnavailableException("down", null));
-        mvc.perform(post("/api/inspections").with(jwt()).contentType(MediaType.APPLICATION_JSON)
+        mvc.perform(post("/api/inspections").with(user()).contentType(MediaType.APPLICATION_JSON)
                         .content("{\"treeId\":\"" + TREE + "\",\"confirmedCondition\":\"SAIN\"}"))
                 .andExpect(status().isServiceUnavailable());
         mvc.perform(get("/api/trees/" + TREE + "/inspections").with(jwt())).andExpect(status().isServiceUnavailable());

@@ -1,5 +1,6 @@
 package ma.olivesmart.field_inspection_service.controllers;
 
+import ma.olivesmart.field_inspection_service.config.AuthenticatedIdentity;
 import ma.olivesmart.field_inspection_service.domains.TreeCondition;
 import ma.olivesmart.field_inspection_service.dtos.*;
 import ma.olivesmart.field_inspection_service.services.InspectionService;
@@ -9,6 +10,8 @@ import java.util.List;
 import java.util.UUID;
 import org.springframework.format.annotation.DateTimeFormat;
 import org.springframework.http.HttpStatus;
+import org.springframework.security.core.annotation.AuthenticationPrincipal;
+import org.springframework.security.oauth2.jwt.Jwt;
 import org.springframework.web.bind.annotation.*;
 
 @RestController
@@ -27,8 +30,9 @@ public class InspectionController {
 
     @PostMapping("/api/inspection-missions")
     @ResponseStatus(HttpStatus.CREATED)
-    public MissionResponse createMission(@Valid @RequestBody CreateMissionRequest request) {
-        return service.createMission(request);
+    public MissionResponse createMission(@Valid @RequestBody CreateMissionRequest request,
+                                         @AuthenticationPrincipal Jwt jwt) {
+        return service.createMission(request, AuthenticatedIdentity.fromJwt(jwt));
     }
 
     @GetMapping("/api/inspection-missions/{missionId}")
@@ -38,8 +42,9 @@ public class InspectionController {
 
     @PostMapping("/api/inspections")
     @ResponseStatus(HttpStatus.CREATED)
-    public InspectionResponse createInspection(@Valid @RequestBody CreateInspectionRequest request) {
-        return service.createInspection(request);
+    public InspectionResponse createInspection(@Valid @RequestBody CreateInspectionRequest request,
+                                             @AuthenticationPrincipal Jwt jwt) {
+        return service.createInspection(request, AuthenticatedIdentity.fromJwt(jwt));
     }
 
     @GetMapping("/api/trees/{treeId}/inspections")

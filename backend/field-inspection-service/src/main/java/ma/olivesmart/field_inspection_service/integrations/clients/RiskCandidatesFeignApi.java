@@ -5,10 +5,16 @@ import ma.olivesmart.field_inspection_service.integrations.RiskCandidate;
 import org.springframework.cloud.openfeign.FeignClient;
 import org.springframework.web.bind.annotation.GetMapping;
 
-/** Documented internal endpoint (Table 31, p45). Response schema is NOT documented: RiskCandidate is an assumption (U7). */
+/** Decline Risk internal endpoint; it answers with an ApiResponse envelope whose {@code data} is the candidate list. */
 @FeignClient(name = "DECLINE-RISK-SERVICE", contextId = "declineRisk", url = "${olivesmart.clients.decline-risk.url:}")
 public interface RiskCandidatesFeignApi {
 
     @GetMapping("/internal/inspection-candidates")
-    List<RiskCandidate> candidates();
+    CandidatesEnvelope candidatesEnvelope();
+
+    /** Unwraps the envelope; a missing envelope or null {@code data} yields null (treated as empty by the caller). */
+    default List<RiskCandidate> candidates() {
+        CandidatesEnvelope envelope = candidatesEnvelope();
+        return envelope == null ? null : envelope.data();
+    }
 }

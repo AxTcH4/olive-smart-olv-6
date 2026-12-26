@@ -79,9 +79,9 @@ class FrozenContractTest {
 
     @Test void serviceAndAdapters() {
         assertThat(declared(InspectionService.class)).containsExactlyInAnyOrder(
-                "MissionResponse createMission(CreateMissionRequest)",
+                "MissionResponse createMission(CreateMissionRequest,UUID)",
                 "MissionResponse getMission(UUID)",
-                "InspectionResponse createInspection(CreateInspectionRequest)",
+                "InspectionResponse createInspection(CreateInspectionRequest,UUID)",
                 "List getTreeInspections(UUID)",
                 "List getCandidates()",
                 "List getReferenceLabels(ReferenceDataCriteria)");

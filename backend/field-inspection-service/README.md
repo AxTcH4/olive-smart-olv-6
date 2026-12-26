@@ -34,14 +34,17 @@ Always build through the reactor (`-am`): a stale `api-contract` jar may exist i
 
 ## Configuration (environment)
 `FI_DB_URL`, `FI_DB_USERNAME`, `FI_DB_PASSWORD`; `EUREKA_URL`; `SERVER_PORT`; `DECLINE_RISK_URL` / `TREE_TRACKING_URL` (empty = Eureka discovery);
-`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI` or `..._ISSUER_URI`; `OLIVESMART_SECURITY_ENABLED` (default true).
+`JWT_SECRET` (HS256, shared with the Gateway and User Service; no default, at least 32 bytes) or, instead of it,
+`SPRING_SECURITY_OAUTH2_RESOURCESERVER_JWT_JWK_SET_URI` / `..._ISSUER_URI`; `OLIVESMART_SECURITY_ENABLED` (default true).
+Exactly one verification source is allowed; with `JWT_SECRET` the key is the UTF-8 bytes of the secret, HS256 only, default `exp`/`nbf`
+validation, no issuer check, as in the Gateway.
 
 ## Security status (NOT compliant yet)
 JWT bearer gate with 401 in `ApiResponse` format. `SecurityStartupGuard` refuses to start when security is disabled under a production
 profile (`prod`/`production`, an assumption), when disabled outside `local`/`test`, when enabled without a verification source,
 when `local`/`test` is combined with a production profile, or when the flag is not `true`/`false`. **Not implemented / unspecified:** 403 rules,
-extraction of the user identity (`inspectorId`, `createdBy` stay null), protection of internal endpoints and service-to-service authentication,
-a real issuer. Never run the `local` profile in a shared environment.
+protection of internal endpoints and service-to-service authentication,
+a real issuer. **Identity:** `createdBy` / `inspectorId` are read from the JWT subject, which must be a canonical UUID. A missing or non-UUID subject on a write (mission or inspection creation) is rejected with 401 `INVALID_IDENTITY`; it is never converted or generated. This needs User Service to issue the user's UUID as `sub` (it currently issues its numeric id). With security off (`local`/`test`) there is no identity and both columns stay null. Never run the `local` profile in a shared environment.
 
 ## Assumptions (recorded in PROGRESS.md)
 Mission initial status `PLANNED`; `missionId` and `riskAnalysisId` optional; candidate response is ids-only and its Decline Risk schema is

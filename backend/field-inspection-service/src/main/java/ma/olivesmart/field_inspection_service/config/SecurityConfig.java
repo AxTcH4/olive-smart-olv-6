@@ -18,7 +18,7 @@ import tools.jackson.databind.ObjectMapper;
 
 /**
  * JWT bearer resource server (U1, Option B). Authentication only: no role rules (403 unspecified),
- * no identity extraction, no internal service authentication. Those remain blockers.
+ * identity (createdBy/inspectorId) is read from the UUID subject (AuthenticatedIdentity); no internal service authentication. Those remain blockers.
  */
 @Configuration
 public class SecurityConfig {
