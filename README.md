@@ -65,27 +65,9 @@ Construit avec
 Architecture logicielle
 -----------------------
 
-```mermaid
-flowchart LR
-    UI[Interface Next.js] -->|JWT| GW[Gateway :8080]
-    GW --> US[User Service :8081]
-    GW --> CA[Change Analysis :8082]
-    GW --> TT[Tree Tracking :8086]
-    GW --> DR[Decline Risk :8084]
-    GW --> FI[Field Inspection :8085]
-    CA -->|images, détection| PW[Workers Python :8000]
-    CA -->|observations| TT
-    CA -->|indicateurs| DR
-    DR -->|arbres| TT
-    FI -->|arbres| TT
-    FI -->|candidats| DR
-    EU[(Eureka :8761)] -.-> GW
-    US --- DB1[(MySQL)]
-    TT --- DB2[(MySQL)]
-    CA --- DB3[(MySQL)]
-    DR --- DB4[(MySQL)]
-    FI --- DB5[(MySQL)]
-```
+![Architecture d'OliveSmart](screenshots/architecture.png)
+
+*Les flèches pleines sont des appels REST, les flèches fines des appels OpenFeign signés par un jeton de service, les enveloppes des événements RabbitMQ.*
 
 | Composant | Rôle |
 |---|---|
@@ -284,45 +266,11 @@ curl -X POST http://localhost:8080/api/auth/register -H "Content-Type: applicati
 
 ### Parcours de l'application
 
-**1. Connexion**
+Vidéo de démonstration : connexion, import d'une parcelle à partir d'une image de drone, détection des couronnes, analyses, niveaux de risque, missions et inspection de terrain.
 
-![Connexion](screenshots/01-connexion.png)
+<video src="screenshots/demo.webm" controls width="100%"></video>
 
-**2. Liste des parcelles**
-
-![Parcelles](screenshots/02-parcelles.png)
-
-**3. Importer une parcelle** : l'utilisateur dépose une image de drone, son emprise devient la parcelle.
-
-![Importer une parcelle](screenshots/03-importer-parcelle.png)
-
-**4. Parcelle, carte et arbres détectés** : après « Lancer une analyse », les couronnes détectées par YOLO sont suivies et affichées.
-
-![Carte et arbres](screenshots/04-parcelle-carte-arbres.png)
-
-**5. Suivi des arbres**
-
-![Suivi des arbres](screenshots/05-arbres.png)
-
-**6. Analyses temporelles**
-
-![Analyses](screenshots/06-analyses.png)
-
-![Détail d'une analyse](screenshots/07-analyse-detail.png)
-
-**7. Niveaux de risque**
-
-![Risques](screenshots/08-risques.png)
-
-**8. Inspection de terrain** : candidats, missions, observations.
-
-![Candidats à l'inspection](screenshots/09-candidats-inspection.png)
-
-![Missions](screenshots/10-missions.png)
-
-![Créer une mission](screenshots/11-mission-creer.png)
-
-![Enregistrer une inspection](screenshots/12-inspection-creer.png)
+[Voir la vidéo](screenshots/demo.webm)
 
 ---
 
