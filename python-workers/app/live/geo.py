@@ -55,11 +55,15 @@ class Camera:
     focal_mm: float
 
 
-# Caméras connues, identifiées par le modèle EXIF. FC6310R : DJI Phantom 4 Pro (capteur 1", 13,2 mm ; focale 8,8 mm).
+# Caméras connues, identifiées par le modèle EXIF (fiches techniques DJI).
+# FC6310* : Phantom 4 Pro / Pro V2.0 / RTK (capteur 1", 13,2 mm de large ; focale 8,8 mm).
+# L1D-20c : Mavic 2 Pro (capteur 1", 13,2 mm ; focale 10,26 mm). L2D-20c : Mavic 3 (4/3, 17,3 mm ; focale 12,29 mm).
 CAMERAS = {
     "FC6310": Camera(13.2, 8.8),
     "FC6310R": Camera(13.2, 8.8),
     "FC6310S": Camera(13.2, 8.8),
+    "L1D-20c": Camera(13.2, 10.26),
+    "L2D-20c": Camera(17.3, 12.29),
 }
 
 
@@ -75,6 +79,15 @@ class DronePose:
 def drone_gsd_m(pose: DronePose, camera: Camera, image_width_px: int) -> float:
     """Taille au sol d'un pixel : hauteur x largeur du capteur / (focale x largeur de l'image)."""
     return pose.height_m * camera.sensor_width_mm / (camera.focal_mm * image_width_px)
+
+
+def drone_gsd_m_35mm(height_m: float, focal_35mm: float, image_width_px: int) -> float:
+    """Repli pour une caméra inconnue : focale équivalente 35 mm de l'EXIF (FocalLengthIn35mmFilm).
+
+    On prend la largeur du film 35 mm (36 mm) comme largeur de capteur équivalente. C'est exact pour un capteur 3:2 ;
+    l'équivalence étant définie sur la diagonale, un capteur 4:3 donne une résolution surestimée d'environ 4 %.
+    """
+    return height_m * 36.0 / (focal_35mm * image_width_px)
 
 
 def drone_px_to_lonlat(px, py, pose: DronePose, gsd_m: float, width: int, height: int):

@@ -1,13 +1,20 @@
 """Tuiles de la carte satellite : téléchargement à la demande, cache disque et assemblage en mosaïque.
 
-Source par défaut : Esri World Imagery, le fond satellite affiché par la carte. Esri autorise l'extraction automatique
-d'informations sur cette imagerie pour un usage non commercial ; l'export massif de tuiles ne l'est pas. On ne
-télécharge donc que les tuiles de la parcelle demandée, et l'attribution est affichée sur la carte.
+Source par défaut : Esri World Imagery, le fond satellite affiché par la carte, sous licence Esri (Master Agreement).
+Le résumé des conditions Esri (tou_summary.pdf, avril 2025) exige l'attribution et interdit de collecter
+systématiquement ou de redistribuer les tuiles ; l'usage hors logiciel Esri suppose un abonnement ArcGIS Online.
+Esri (blog ArcGIS « World Imagery
+available for automated information extraction ») autorise l'extraction automatique d'informations sous conditions :
+usage non commercial des données dérivées, compte d'organisation ArcGIS, zone exportée en paquet de tuiles, au plus
+150 000 tuiles. Ce prototype académique lit directement les tuiles publiques de la parcelle demandée (quelques dizaines
+au plus, limite SAT_MAX_TILES), avec cache local et attribution affichée ; un déploiement réel devra passer par un
+compte ArcGIS ou une autre source sous licence (variable OLIVESMART_SAT_TILE_URL).
 """
 from __future__ import annotations
 
 import asyncio
 import io
+import logging
 from pathlib import Path
 
 import httpx
@@ -18,6 +25,7 @@ from .. import config
 from ..common.api_response import WorkerError
 from .geo import TILE_SIZE
 
+log = logging.getLogger("olivesmart.live")
 USER_AGENT = "OliveSmart-workers"
 CONCURRENCY = 8
 
@@ -35,21 +43,36 @@ def _is_placeholder(rgb: np.ndarray) -> bool:
 async def _fetch(client: httpx.AsyncClient, sem: asyncio.Semaphore, z: int, x: int, y: int) -> np.ndarray | None:
     path = _cache_path(z, x, y)
     if path.exists():
-        data = path.read_bytes()
-    else:
-        url = config.SAT_TILE_URL.format(z=z, x=x, y=y)
-        async with sem:
-            try:
-                r = await client.get(url)
-            except httpx.HTTPError as exc:
-                raise WorkerError(502, "SATELLITE_UNAVAILABLE", f"Le fond satellite ne répond pas : {exc}") from exc
-        if r.status_code == 404:
-            return None
-        if r.status_code != 200:
-            raise WorkerError(502, "SATELLITE_UNAVAILABLE", f"Le fond satellite a répondu {r.status_code}.")
-        data = r.content
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_bytes(data)
+        try:
+            return _decode(path.read_bytes())
+        except OSError:
+            path.unlink(missing_ok=True)            # fichier de cache abîmé : on retélécharge
+    url = config.SAT_TILE_URL.format(z=z, x=x, y=y)
+    async with sem:
+        try:
+            r = await client.get(url)
+        except httpx.HTTPError as exc:
+            log.warning("Tuile %s/%s/%s : %s", z, x, y, exc)
+            raise WorkerError(502, "SATELLITE_UNAVAILABLE",
+                              "Le fond satellite ne répond pas. Vérifiez la connexion Internet puis relancez.") from exc
+    if r.status_code == 404:
+        return None
+    if r.status_code != 200:
+        raise WorkerError(502, "SATELLITE_UNAVAILABLE", f"Le fond satellite a répondu {r.status_code}.")
+    try:
+        rgb = _decode(r.content)                    # décodée avant d'être mise en cache : pas de page HTML en cache
+    except OSError as exc:
+        raise WorkerError(502, "SATELLITE_UNAVAILABLE",
+                          "Le fond satellite a renvoyé autre chose qu'une image (réseau filtré ou portail Wi-Fi ?).") from exc
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_bytes(r.content)
+    tmp.replace(path)
+    return rgb
+
+
+def _decode(data: bytes) -> np.ndarray | None:
+    """Tuile RVB, ou None pour la tuile grise « pas d'image à ce zoom ». OSError si ce n'est pas une image."""
     rgb = np.asarray(Image.open(io.BytesIO(data)).convert("RGB"))
     return None if _is_placeholder(rgb) else rgb
 

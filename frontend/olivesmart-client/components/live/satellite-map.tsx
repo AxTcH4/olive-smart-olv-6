@@ -11,7 +11,6 @@ import { cn } from "@/lib/utils";
 import { STATE_COLORS } from "./colors";
 import type { PolygonGeometry } from "@/types/domain";
 
-
 export interface SatelliteMapProps {
   /** Parcel outline to show (and to edit when drawing is enabled). */
   parcel?: PolygonGeometry | null;
@@ -28,8 +27,12 @@ export interface SatelliteMapProps {
   className?: string;
 }
 
-const text = (value: string) => document.createTextNode(value) as unknown as HTMLElement;
-const toLatLngs = (g: PolygonGeometry) => g.coordinates.map((ring) => ring.slice(0, -1).map(([lng, lat]) => L.latLng(lat, lng)));
+const text = (value: string) =>
+  document.createTextNode(value) as unknown as HTMLElement;
+const toLatLngs = (g: PolygonGeometry) =>
+  g.coordinates.map((ring) =>
+    ring.slice(0, -1).map(([lng, lat]) => L.latLng(lat, lng)),
+  );
 
 export default function SatelliteMap({
   parcel,
@@ -45,19 +48,33 @@ export default function SatelliteMap({
 }: SatelliteMapProps) {
   const container = useRef<HTMLDivElement>(null);
   const [map, setMap] = useState<L.Map | null>(null);
-  const emit = useEffectEvent((g: PolygonGeometry | null) => onParcelChange?.(g));
+  const emit = useEffectEvent((g: PolygonGeometry | null) =>
+    onParcelChange?.(g),
+  );
   const select = useEffectEvent((id: string) => onSelect?.(id));
   const initialParcel = useEffectEvent(() => parcel);
 
   // Map, satellite layer and drawing tools.
   useEffect(() => {
-    const instance = L.map(container.current!, { center: [33.8884, -5.4228], zoom: 17, maxZoom: 20, preferCanvas: true });
-    L.tileLayer(SATELLITE_TILE_URL, { maxZoom: 20, maxNativeZoom: 18, attribution: SATELLITE_ATTRIBUTION }).addTo(instance);
+    const instance = L.map(container.current!, {
+      center: [33.8884, -5.4228],
+      zoom: 17,
+      maxZoom: 20,
+      preferCanvas: true,
+    });
+    L.tileLayer(SATELLITE_TILE_URL, {
+      maxZoom: 20,
+      maxNativeZoom: 18,
+      attribution: SATELLITE_ATTRIBUTION,
+    }).addTo(instance);
     L.control.scale({ imperial: false }).addTo(instance);
 
     if (drawing) {
       let current: L.Polygon | null = null;
-      const publish = () => emit(current ? (current.toGeoJSON().geometry as PolygonGeometry) : null);
+      const publish = () =>
+        emit(
+          current ? (current.toGeoJSON().geometry as PolygonGeometry) : null,
+        );
       const adopt = (layer: L.Polygon) => {
         current = layer;
         layer.on("pm:edit pm:dragend", publish);
@@ -68,7 +85,11 @@ export default function SatelliteMap({
         });
       };
       instance.pm.setLang("fr");
-      instance.pm.setPathOptions({ color: "#ffffff", weight: 2, fillOpacity: 0.05 });
+      instance.pm.setPathOptions({
+        color: "#ffffff",
+        weight: 2,
+        fillOpacity: 0.05,
+      });
       instance.pm.setGlobalOptions({ allowSelfIntersection: false });
       instance.pm.addControls({
         position: "topleft",
@@ -92,9 +113,16 @@ export default function SatelliteMap({
       });
       const value = initialParcel();
       if (value) {
-        const layer = L.polygon(toLatLngs(value), { color: "#ffffff", weight: 2, fillOpacity: 0.05 }).addTo(instance);
+        const layer = L.polygon(toLatLngs(value), {
+          color: "#ffffff",
+          weight: 2,
+          fillOpacity: 0.05,
+        }).addTo(instance);
         adopt(layer);
-        instance.fitBounds(layer.getBounds(), { padding: [30, 30], animate: false });
+        instance.fitBounds(layer.getBounds(), {
+          padding: [30, 30],
+          animate: false,
+        });
       }
     }
     setMap(instance);
@@ -108,7 +136,12 @@ export default function SatelliteMap({
   // Parcel shown without drawing tools (drone mode, or a saved parcel).
   useEffect(() => {
     if (!map || drawing || !parcel) return;
-    const layer = L.polygon(toLatLngs(parcel), { color: "#ffffff", weight: 2, fillOpacity: 0.05, pmIgnore: true }).addTo(map);
+    const layer = L.polygon(toLatLngs(parcel), {
+      color: "#ffffff",
+      weight: 2,
+      fillOpacity: 0.05,
+      pmIgnore: true,
+    }).addTo(map);
     map.fitBounds(layer.getBounds(), { padding: [30, 30], animate: false });
     return () => {
       layer.remove();
@@ -143,7 +176,7 @@ export default function SatelliteMap({
         fillOpacity: 0,
         pmIgnore: true,
       })
-        .bindTooltip(text("Emplacement vide"))
+        .bindTooltip(text(g.tooltip ?? "Emplacement vide"))
         .on("click", () => select(g.id))
         .addTo(group);
     });
@@ -155,15 +188,30 @@ export default function SatelliteMap({
   // Drone photo footprint.
   useEffect(() => {
     if (!map || !footprint) return;
-    const layer = L.polygon(toLatLngs(footprint), { color: "#ffd43b", weight: 2, fillOpacity: 0.08, pmIgnore: true }).addTo(map);
+    const layer = L.polygon(toLatLngs(footprint), {
+      color: "#ffd43b",
+      weight: 2,
+      fillOpacity: 0.08,
+      pmIgnore: true,
+    }).addTo(map);
     return () => {
       layer.remove();
     };
   }, [map, footprint]);
 
   useEffect(() => {
-    if (map && flyTo) map.flyTo([flyTo.lat, flyTo.lon], flyTo.zoom ?? Math.max(map.getZoom(), 19), { duration: 0.6 });
+    if (map && flyTo)
+      map.flyTo(
+        [flyTo.lat, flyTo.lon],
+        flyTo.zoom ?? Math.max(map.getZoom(), 19),
+        { duration: 0.6 },
+      );
   }, [map, flyTo]);
 
-  return <div ref={container} className={cn("h-[560px] w-full rounded-lg border", className)} />;
+  return (
+    <div
+      ref={container}
+      className={cn("h-[560px] w-full rounded-lg border", className)}
+    />
+  );
 }

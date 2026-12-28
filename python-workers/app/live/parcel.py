@@ -29,8 +29,10 @@ from . import geo, sat_yolo, tiles, tree_state
 
 BLOCK_TILES = 2          # un bloc = 2 x 2 tuiles (512 px, environ 250 m à 0,5 m/px)
 PAD_PX = 24              # marge autour d'un bloc pour ne pas couper les couronnes du bord
+SEAM_PX = 6              # un arbre sur la frontière de deux blocs est vu par les deux fenêtres, avec des centres
+                         # décalés de quelques pixels : chaque bloc accepte un peu au-delà de son cœur...
+SEAM_DEDUP_M = 3.0       # ... et un arbre déjà retenu par le bloc voisin à moins de 3 m n'est pas compté deux fois
 MARGIN_M = 10            # marge autour de la parcelle
-WEAK_VETO_M = 2.0        # une détection faible à moins de 2 m d'un emplacement attendu : pas d'emplacement vide
 
 log = logging.getLogger("olivesmart.live")
 
@@ -56,6 +58,10 @@ def _polygon(geometry: dict):
         raise WorkerError(400, "INVALID_GEOMETRY", "Le contour de la parcelle n'est pas un polygone GeoJSON valide.") from exc
     if poly.geom_type not in ("Polygon", "MultiPolygon") or poly.is_empty or not poly.is_valid:
         raise WorkerError(400, "INVALID_GEOMETRY", "Le contour de la parcelle n'est pas un polygone valide.")
+    minx, miny, maxx, maxy = poly.bounds
+    if not (-180 <= minx and maxx <= 180 and -85 <= miny and maxy <= 85):     # limites de Web Mercator
+        raise WorkerError(400, "INVALID_GEOMETRY",
+                          "Coordonnées hors limites : longitude entre -180 et 180, latitude entre -85 et 85 (ordre lon, lat).")
     return poly
 
 
@@ -83,6 +89,12 @@ async def detect_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None) -
         tx0, ty0, tx1, ty1 = geo.tiles_covering((lon0 - dlon, lat0 - dlat, lon1 + dlon, lat1 + dlat), z)
         gsd = geo.ground_resolution_m((lat0 + lat1) / 2, z)
         n_tiles = (tx1 - tx0 + 1) * (ty1 - ty0 + 1)
+        # l'emprise compte aussi : un polygone très fin ou deux îlots éloignés ont une petite surface mais
+        # demanderaient des milliers de tuiles (téléchargement massif chez Esri, mémoire des workers)
+        if n_tiles > config.SAT_MAX_TILES:
+            raise WorkerError(422, "PARCEL_TOO_LARGE",
+                              f"Emprise trop étendue ({n_tiles} tuiles, maximum {config.SAT_MAX_TILES}) : "
+                              "dessinez une parcelle d'un seul tenant.")
         yield {"type": "start", "areaHa": round(area, 2), "zoom": z, "gsdM": round(gsd, 3), "tiles": n_tiles,
                "source": config.SAT_ATTRIBUTION}
 
@@ -111,6 +123,17 @@ async def detect_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None) -
         t0 = time.perf_counter()
         step = BLOCK_TILES * geo.TILE_SIZE
         blocks = [(r, c) for r in range(0, H, step) for c in range(0, W, step)]
+        seam_cells: dict[tuple[int, int], list[tuple[float, float]]] = {}   # arbres retenus près d'une frontière
+        dedup_px = SEAM_DEDUP_M / gsd
+
+        def near_seam(gx: float, gy: float) -> bool:
+            return min(gx % step, step - gx % step, gy % step, step - gy % step) <= SEAM_PX + dedup_px
+
+        def already_kept(gx: float, gy: float) -> bool:
+            kx, ky = int(gx // dedup_px), int(gy // dedup_px)
+            return any((gx - x) ** 2 + (gy - y) ** 2 < dedup_px ** 2
+                       for dx in (-1, 0, 1) for dy in (-1, 0, 1) for x, y in seam_cells.get((kx + dx, ky + dy), ()))
+
         for k, (r, c) in enumerate(blocks, 1):
             r0, c0 = max(r - PAD_PX, 0), max(c - PAD_PX, 0)
             r1, c1 = min(r + step + PAD_PX, H), min(c + step + PAD_PX, W)
@@ -128,8 +151,11 @@ async def detect_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None) -
                         cr["vegetation"] = True
                 for cr in crowns:
                     gx, gy = cr["cx"] + c0, cr["cy"] + r0               # pixel dans la mosaïque
-                    if not (r <= gy < r + step and c <= gx < c + step):
+                    if not (r - SEAM_PX <= gy < r + step + SEAM_PX and c - SEAM_PX <= gx < c + step + SEAM_PX):
                         continue                                        # appartient au bloc voisin
+                    seam = near_seam(gx, gy)
+                    if seam and already_kept(gx, gy):
+                        continue                                        # déjà retenu par le bloc voisin
                     iy, ix = min(int(gy), H - 1), min(int(gx), W - 1)      # boîte collée au bord droit ou bas
                     if not (in_parcel[iy, ix] and covered[iy, ix]):
                         continue
@@ -145,6 +171,8 @@ async def detect_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None) -
                             "radiusM": round(max(math.sqrt(cr["area_m2"] / math.pi), 0.5), 2),
                             "greenness": round(cr["greenness"], 4), "score": round(float(cr["score"]), 3)}
                     found.append(tree)
+                    if seam:
+                        seam_cells.setdefault((int(gx // dedup_px), int(gy // dedup_px)), []).append((gx, gy))
             trees.extend(found)
             yield {"type": "trees", "progress": {"done": k, "total": len(blocks)}, "trees": found}
         detect_ms = round((time.perf_counter() - t0) * 1000)
@@ -158,21 +186,24 @@ async def detect_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None) -
         weak_xy = tree_state.to_local_m(np.array([float(a) for a, _ in weak]), np.array([float(b) for _, b in weak]),
                                         clon, clat) if weak else np.zeros((0, 2))
 
-        def inside(p: np.ndarray) -> bool:
-            """Emplacement vide possible : dans la parcelle, couvert par l'image, sans détection même faible à 2 m."""
-            lon_, lat_ = tree_state.from_local_m(p[None, :], clon, clat)
+        def to_px(p: np.ndarray) -> tuple[float, float]:
+            """Mètres locaux -> pixel (colonne, ligne) de la mosaïque."""
+            lon_, lat_ = tree_state.from_local_m(np.asarray(p, float)[None, :], clon, clat)
             gx, gy = geo.lonlat_to_global_px(float(lon_[0]), float(lat_[0]), z)
-            iy, ix = int(gy - oy), int(gx - ox)
-            if not (0 <= iy < H and 0 <= ix < W and in_parcel[iy, ix] and covered[iy, ix]):
-                return False
-            return not (len(weak_xy) and np.linalg.norm(weak_xy - p, axis=1).min() < WEAK_VETO_M)
+            return gx - ox, gy - oy
 
-        gaps_xy, grid = tree_state.find_gaps(xy, inside) if len(xy) else ([], {"regular": False})
+        # emplacement vide possible : dans la parcelle et couvert par l'image, loin du bord, sol nu sur l'image ;
+        # les détections faibles (score >= WEAK_CONF) empêchent de signaler un emplacement où un petit arbre est peut-être là
+        zone = tree_state.ZoneMask(in_parcel & covered, gsd, to_px)
+        look = tree_state.soil_likeness_sampler(mosaic, in_parcel & covered, to_px, gsd)
+        found, grid = tree_state.find_gaps_scored(xy, zone.contains, weak_xy=weak_xy, edge_distance=zone.edge_distance,
+                                                  look=look) if len(xy) else ([], {"regular": False})
         gaps = []
-        if gaps_xy:
-            glon, glat = tree_state.from_local_m(np.array(gaps_xy), clon, clat)
-            gaps = [{"id": f"G{i + 1:04d}", "lat": round(float(a), 7), "lon": round(float(b), 7), "state": "MISSING"}
-                    for i, (b, a) in enumerate(zip(glon, glat))]
+        if found:
+            glon, glat = tree_state.from_local_m(np.array([f["xy"] for f in found]), clon, clat)
+            gaps = [{"id": f"G{i + 1:04d}", "lat": round(float(a), 7), "lon": round(float(b), 7), "state": "MISSING",
+                     "confidence": f["confidence"]}
+                    for i, (b, a, f) in enumerate(zip(glon, glat, found))]
         counts = {s: sum(t["state"] == s for t in trees) for s in ("VIGOROUS", "WATCH", "WEAK", "UNKNOWN")}
         counts["MISSING"] = len(gaps)
         yield {"type": "done", "trees": [{"id": t["id"], "state": t["state"], "reasons": t["reasons"],

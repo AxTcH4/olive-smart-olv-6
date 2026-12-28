@@ -6,16 +6,17 @@ est trouvé, sans attendre la fin du calcul, et la requête garde l'en-tête Aut
 from __future__ import annotations
 
 import json
-from typing import AsyncIterator
+from typing import Annotated, AsyncIterator
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
-from pydantic import Field
+from pydantic import Field, StringConstraints
 from starlette.concurrency import run_in_threadpool
 
+from .. import config
 from ..common.api_response import WorkerError, success
 from ..common.schemas import CamelModel
-from . import drone, parcel, replay
+from . import compare, drone, parcel, replay, wayback
 
 router = APIRouter(prefix="/live", tags=["Détection en direct"])
 
@@ -40,6 +41,36 @@ async def parcel_detection(body: ParcelDetectionRequest, request: Request):
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
 
+# --------------------------------------------------------------------------- comparaison de deux dates (Wayback)
+@router.get("/imagery-versions")
+async def imagery_versions(lat: float = Query(..., ge=-85, le=85), lon: float = Query(..., ge=-180, le=180)):
+    """Versions de la carte satellite où l'image a changé en ce point, avec la date réelle de prise de vue."""
+    versions = await wayback.versions_at(lon, lat)
+    return success(f"{len(versions)} version(s) d'image en ce point.",
+                   {"versions": versions, "zoom": config.SAT_ZOOM,
+                    "source": "Esri World Imagery Wayback ; " + config.SAT_ATTRIBUTION})
+
+
+class ParcelComparisonRequest(CamelModel):
+    geometry: dict = Field(description="Polygone GeoJSON (WGS 84) dessiné sur la carte.")
+    versions: list[int] | None = Field(None, min_length=2, max_length=2,
+                                       description="Deux numéros de version (releaseNum de /live/imagery-versions).")
+    dates: list[Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]] | None = Field(
+        None, min_length=2, max_length=2,
+        description="Deux dates AAAA-MM-JJ : la prise de vue disponible la plus proche.")
+
+
+@router.post("/parcel-comparison")
+async def parcel_comparison(body: ParcelComparisonRequest, request: Request):
+    """Compare deux dates sur la parcelle et envoie les arbres disparus (flux NDJSON).
+
+    Sans versions ni dates : la plus ancienne et la plus récente des images disponibles."""
+    model = getattr(request.app.state, "sat_yolo", None)
+    events = compare.compare_parcel(body.geometry, model, body.versions, body.dates)
+    return StreamingResponse(_ndjson(events), media_type=NDJSON,
+                             headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
+
+
 # --------------------------------------------------------------------------- drone ou vidéo
 @router.post("/drone/flights")
 def start_flight():
@@ -57,6 +88,9 @@ async def drone_frame(request: Request, flight_id: str | None = Query(None, alia
 
     La pose est lue dans les métadonnées du drone, ou passée en paramètres pour une image extraite d'une vidéo.
     """
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_FRAME_BYTES:   # refusé avant d'être lu en mémoire
+        raise WorkerError(413, "IMAGE_TOO_LARGE", "Image trop volumineuse (40 Mo maximum).")
     data = await request.body()
     if not data:
         raise WorkerError(400, "EMPTY_IMAGE", "Aucune image reçue.")

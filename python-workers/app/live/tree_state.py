@@ -163,41 +163,212 @@ def lattice(xy: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
     return out[0], out[1]
 
 
-def find_gaps(xy: np.ndarray, inside) -> tuple[list[np.ndarray], dict]:
-    """Emplacements où la grille attend un arbre qui n'a pas été vu, entre deux arbres de la même rangée.
+# Réglages des emplacements vides. Les règles de géométrie (grille locale, voisins sur la rangée et les rangées
+# voisines, bord) sont fixées a priori ; les deux seuils d'image (GAP_WEAK_VETO, GAP_SOIL_MIN) sont choisis sur les
+# blocs « val » d'OQDS (Pouilles, image WorldView-2 2021, sol nu vérifié par le NDVI) et mesurés une fois sur les
+# blocs « test » : scripts/validation_lacunes_oqds.py du projet Deep Learning.
+GAP_CELL_M = 40.0          # grille locale : une estimation de la maille par case de 40 m...
+GAP_RADIUS_M = 45.0        # ... à partir des arbres à moins de 45 m du centre de la case
+GAP_MIN_TREES = 20
+GAP_REGULARITY = 0.45      # part des arbres avec un voisin à +v1 et à +v2 (case jugée plantée en lignes)
+GAP_SPACING_M = (2.5, 15.0)
+GAP_EMPTY_TOL = 0.35       # aucun arbre à moins de 0,35 |v| du nœud attendu
+GAP_SIDE_MIN = 1           # au moins un arbre sur les rangées voisines (p + w ou p - w)
+GAP_RING_MIN = 0.375       # au moins 3 des 8 nœuds voisins occupés
+GAP_EDGE_M = 0.0           # distance minimale au bord de la parcelle ou de l'image (en plus d'une demi-maille)
+GAP_WEAK_VETO = 0.3        # une détection faible à moins de 0,3 fois la distance entre arbres : arbre peut-être là
+GAP_SOIL_MIN = 0.7         # aspect du sol au nœud (0 = sombre comme une couronne, 1 = clair comme le sol)
 
-    `inside(point)` dit si un point (m) est dans la parcelle et couvert par l'image. Si la plantation n'est pas
-    assez régulière, aucune lacune n'est signalée : la règle n'a de sens que pour un verger planté en lignes.
-    """
-    grid = lattice(xy)
-    if grid is None:
-        return [], {"regular": False}
-    v1, v2 = grid
 
-    def has_tree(points: np.ndarray, tol: float) -> np.ndarray:
-        out = np.empty(len(points), bool)
-        for s in range(0, len(points), 512):
-            d = np.linalg.norm(points[s:s + 512, None, :] - xy[None, :, :], axis=2)
-            out[s:s + 512] = d.min(axis=1) <= tol
+def _has_tree(xy: np.ndarray, points: np.ndarray, tol) -> np.ndarray:
+    out = np.zeros(len(points), bool)
+    if not len(xy) or not len(points):
         return out
+    tol = np.broadcast_to(np.asarray(tol, float), (len(points),))
+    for s in range(0, len(points), 512):
+        d = np.linalg.norm(points[s:s + 512, None, :] - xy[None, :, :], axis=2)
+        out[s:s + 512] = d.min(axis=1) <= tol[s:s + 512]
+    return out
 
-    # régularité : part des arbres qui ont bien un voisin à +v1 et à +v2
-    reg = np.mean([has_tree(xy + v, 0.3 * np.linalg.norm(v)).mean() for v in (v1, v2)])
-    info = {"regular": bool(reg >= 0.6), "regularity": round(float(reg), 2),
-            "rowSpacingM": round(float(max(np.linalg.norm(v1), np.linalg.norm(v2))), 2),
-            "treeSpacingM": round(float(min(np.linalg.norm(v1), np.linalg.norm(v2))), 2)}
-    if reg < 0.6:
-        return [], info
-    gaps: list[np.ndarray] = []
-    for v in (v1, -v1, v2, -v2):
-        tol = 0.35 * np.linalg.norm(v)
-        expected = xy + v
-        empty = ~has_tree(expected, tol)
-        beyond = has_tree(xy + 2 * v, tol)       # lacune entourée : ce n'est pas le bout de la rangée
-        for p in expected[empty & beyond]:
-            if inside(p) and all(np.linalg.norm(p - g) > tol for g in gaps):
-                gaps.append(p)
-    return gaps, info
+
+def _regularity(xy: np.ndarray, sub: np.ndarray, v1: np.ndarray, v2: np.ndarray) -> float:
+    """Part des arbres de `sub` qui ont un voisin à +v1 et à +v2 (sur l'ensemble `xy`)."""
+    return float(np.mean([_has_tree(xy, sub + v, 0.3 * np.linalg.norm(v)).mean() for v in (v1, v2)]))
+
+
+def local_lattices(xy: np.ndarray) -> list[dict]:
+    """Maille de plantation estimée case par case (cases de GAP_CELL_M) : un verger peut réunir plusieurs blocs
+    d'orientations ou d'écartements différents. Chaque case porte ses deux vecteurs et sa régularité."""
+    if len(xy) < GAP_MIN_TREES:
+        return []
+    lo = xy.min(axis=0)
+    cell = np.floor((xy - lo) / GAP_CELL_M).astype(int)
+    out = []
+    for key in sorted(set(map(tuple, cell))):
+        centre = lo + (np.array(key) + 0.5) * GAP_CELL_M
+        near = np.linalg.norm(xy - centre, axis=1) <= GAP_RADIUS_M
+        members = np.nonzero((cell == key).all(axis=1))[0]
+        info = {"cell": key, "members": members, "regular": False, "regularity": 0.0}
+        out.append(info)
+        if near.sum() < GAP_MIN_TREES:
+            continue
+        grid = lattice(xy[near])
+        if grid is None:
+            continue
+        v1, v2 = grid
+        n1, n2 = np.linalg.norm(v1), np.linalg.norm(v2)
+        if not (GAP_SPACING_M[0] <= min(n1, n2) and max(n1, n2) <= GAP_SPACING_M[1]):
+            continue
+        reg = _regularity(xy, xy[near], v1, v2)
+        info.update(v1=v1, v2=v2, regularity=reg, regular=reg >= GAP_REGULARITY)
+    return out
+
+
+def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, edge_distance=None,
+                     look=None) -> tuple[list[dict], dict]:
+    """Emplacements où la grille locale attend un arbre qui n'a pas été vu, avec un indice de confiance.
+
+    Règles (toutes nécessaires) :
+      - la case est plantée en lignes (régularité locale >= GAP_REGULARITY) ;
+      - nœud attendu p = t + v sans arbre à GAP_EMPTY_TOL |v|, avec un arbre en t et en t + 2v (arbres des deux côtés
+        sur la rangée) ;
+      - au moins GAP_SIDE_MIN arbre sur les rangées voisines (p + w ou p - w, w l'autre vecteur) ;
+      - au moins GAP_RING_MIN des 8 nœuds voisins occupés (exclut routes, cours et bords de bloc) ;
+      - `inside(p)` (dans la parcelle et couvert par l'image), à plus d'une demi-maille + GAP_EDGE_M du bord
+        (`edge_distance(p)`, en m) ;
+      - aucune détection faible à moins de GAP_WEAK_VETO fois la distance entre arbres ;
+      - `look(p)` (aspect du sol, 0 à 1) >= GAP_SOIL_MIN.
+    Confiance (0 à 1) : moyenne de l'aspect du sol et de l'éloignement de la détection faible la plus proche
+    (1 au-delà de 0,8 fois la distance entre arbres). Sur les blocs « val » d'OQDS, ce sont les deux indices liés au
+    sol nu (NDVI) ; la part de voisins occupés et la régularité ne l'étaient pas et restent de simples règles.
+    """
+    weak_xy = np.zeros((0, 2)) if weak_xy is None else np.asarray(weak_xy, float).reshape(-1, 2)
+    cells = local_lattices(xy)
+    regular = [c for c in cells if c["regular"]]
+    n_reg = sum(len(c["members"]) for c in regular)
+    info = {"regular": bool(regular), "regularity": round(n_reg / len(xy), 2) if len(xy) else 0.0,
+            "regularCells": len(regular), "cells": len(cells)}
+    if regular:
+        best = max(regular, key=lambda c: len(c["members"]))
+        n1, n2 = np.linalg.norm(best["v1"]), np.linalg.norm(best["v2"])
+        info.update(rowSpacingM=round(float(max(n1, n2)), 2), treeSpacingM=round(float(min(n1, n2)), 2))
+    cands: list[tuple[np.ndarray, dict]] = []
+    for c in regular:
+        t = xy[c["members"]]
+        v1, v2 = c["v1"], c["v2"]
+        for v, w in ((v1, v2), (-v1, v2), (v2, v1), (-v2, v1)):
+            tol = GAP_EMPTY_TOL * np.linalg.norm(v)
+            p = t + v
+            ok = ~_has_tree(xy, p, tol) & _has_tree(xy, t + 2 * v, tol)
+            if not ok.any():
+                continue
+            p = p[ok]
+            wt = 0.3 * np.linalg.norm(w)
+            side = _has_tree(xy, p + w, wt).astype(int) + _has_tree(xy, p - w, wt)
+            p = p[side >= GAP_SIDE_MIN]
+            cands.extend((q, c) for q in p)
+    gaps: list[dict] = []
+    for q, c in cands:                         # un même nœud est proposé par l'arbre de chaque côté : fusion
+        r = 0.5 * min(np.linalg.norm(c["v1"]), np.linalg.norm(c["v2"]))
+        for g in gaps:
+            if np.linalg.norm(g["_sum"] / g["_n"] - q) <= r:
+                g["_sum"] += q
+                g["_n"] += 1
+                break
+        else:
+            gaps.append({"_sum": q.astype(float).copy(), "_n": 1, "_cell": c})
+    out = []
+    for g in gaps:
+        p, c = g["_sum"] / g["_n"], g["_cell"]
+        v1, v2 = c["v1"], c["v2"]
+        if not inside(p):
+            continue
+        half = 0.5 * max(np.linalg.norm(v1), np.linalg.norm(v2))
+        edge = float(edge_distance(p)) if edge_distance is not None else None
+        if edge is not None and edge < half + GAP_EDGE_M:
+            continue
+        spacing = min(np.linalg.norm(v1), np.linalg.norm(v2))
+        weak_d = float(np.linalg.norm(weak_xy - p, axis=1).min()) if len(weak_xy) else None
+        if weak_d is not None and weak_d < GAP_WEAK_VETO * spacing:
+            continue
+        ring = np.array([p + a * v1 + b * v2 for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b])
+        tol = 0.35 * min(np.linalg.norm(v1), np.linalg.norm(v2))
+        ring_frac = float(_has_tree(xy, ring, tol).mean())
+        if ring_frac < GAP_RING_MIN:
+            continue
+        soil = float(look(p)) if look is not None else None
+        if soil is not None and soil < GAP_SOIL_MIN:
+            continue
+        far = 1.0 if weak_d is None else min(weak_d / (0.8 * spacing), 1.0)
+        parts = [far] + ([soil] if soil is not None else [])
+        out.append({"xy": p, "confidence": round(float(np.mean(parts)), 2), "ring": round(ring_frac, 2),
+                    "regularity": round(c["regularity"], 2), "soil": None if soil is None else round(soil, 2),
+                    "support": g["_n"], "edgeM": None if edge is None else round(edge - half, 1),
+                    "weakM": None if weak_d is None else round(weak_d, 1), "spacingM": round(float(spacing), 2)})
+    return out, info
+
+
+def find_gaps(xy: np.ndarray, inside, **kwargs) -> tuple[list[np.ndarray], dict]:
+    """Positions (m) des emplacements vides, sans les indices (voir find_gaps_scored)."""
+    found, info = find_gaps_scored(xy, inside, **kwargs)
+    return [f["xy"] for f in found], info
+
+
+class ZoneMask:
+    """Masque de la zone analysée (parcelle et image disponible) vu en mètres locaux, via `to_px(p) -> (col, ligne)`."""
+
+    def __init__(self, mask: np.ndarray, gsd_m: float, to_px):
+        self.mask = np.asarray(mask, bool)
+        self.gsd = gsd_m
+        self.to_px = to_px
+        self._dist = None
+
+    def _px(self, p) -> tuple[int, int] | None:
+        c, r = self.to_px(p)
+        ic, ir = int(math.floor(c)), int(math.floor(r))
+        h, w = self.mask.shape
+        return (ic, ir) if 0 <= ir < h and 0 <= ic < w else None
+
+    def contains(self, p) -> bool:
+        q = self._px(p)
+        return q is not None and bool(self.mask[q[1], q[0]])
+
+    def edge_distance(self, p) -> float:
+        """Distance (m) au bord de la zone ; 0 hors de la zone."""
+        if self._dist is None:
+            padded = np.pad(self.mask.astype(np.uint8), 1)              # le bord de l'image est aussi un bord
+            self._dist = cv2.distanceTransform(padded, cv2.DIST_L2, 5)[1:-1, 1:-1]
+        q = self._px(p)
+        return 0.0 if q is None else float(self._dist[q[1], q[0]]) * self.gsd
+
+
+def soil_likeness_sampler(rgb: np.ndarray, mask: np.ndarray, to_px, gsd_m: float = 0.5, radius_m: float = 1.25,
+                          window_m: float = 20.0):
+    """Aspect du sol au point p (0 à 1) : luminosité moyenne d'un disque de `radius_m` placée entre le 10e centile
+    (couronnes, sombres) et le 75e centile (sol, clair) des pixels de la zone dans une fenêtre de `window_m`.
+    Proche de 0 : le point est aussi sombre qu'une couronne (arbre probablement manqué par le détecteur)."""
+    gray = cv2.cvtColor(np.ascontiguousarray(rgb), cv2.COLOR_RGB2GRAY).astype(np.float32)
+    mask = np.asarray(mask, bool)
+    h, w = gray.shape
+    r = max(int(round(radius_m / gsd_m)), 1)
+    half = max(int(round(window_m / 2 / gsd_m)), r + 1)
+    yy, xx = np.mgrid[-r:r + 1, -r:r + 1]
+    disk = (xx ** 2 + yy ** 2) <= r * r
+
+    def look(p) -> float:
+        c, rr = to_px(p)
+        ic, ir = int(round(c)), int(round(rr))
+        if not (r <= ir < h - r and r <= ic < w - r):
+            return 0.5
+        y0, y1, x0, x1 = max(ir - half, 0), min(ir + half + 1, h), max(ic - half, 0), min(ic + half + 1, w)
+        ref = gray[y0:y1, x0:x1][mask[y0:y1, x0:x1]]
+        if ref.size < 50:
+            return 0.5
+        lo, hi = np.percentile(ref, [10, 75])
+        val = float(gray[ir - r:ir + r + 1, ic - r:ic + r + 1][disk].mean())
+        return float(np.clip((val - lo) / max(hi - lo, 1.0), 0.0, 1.0))
+
+    return look
 
 
 def to_local_m(lon: np.ndarray, lat: np.ndarray, lon0: float, lat0: float) -> np.ndarray:

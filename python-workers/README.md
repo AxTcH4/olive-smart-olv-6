@@ -80,20 +80,35 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `POST /live/parcel-detection` | `{"geometry": Polygon GeoJSON}` dessiné sur la carte | `start`, `imagery`, `trees` (par bloc de 250 m), `done`, `metadata`, `error` |
 | `POST /live/drone/flights` | — | `{flightId}` : les images suivantes sont fusionnées dans ce vol |
 | `POST /live/drone/frames?flightId&lat&lon&heightM&yawDeg&gsdCm` | octets JPEG/PNG (photo de drone ou image d'une vidéo) | couronnes, emprise au sol, arbres du vol |
-| `POST /live/drone/demo` | `{"maxFrames"?}` | rejoue un vol réel enregistré (`OLIVESMART_DRONE_DEMO_DIR`) : `start`, `frame`, `done` |
+| `POST /live/drone/demo` | `{"maxFrames"?}` | rejoue un vol réel enregistré (`OLIVESMART_DRONE_DEMO_DIR`) : `start`, `frame`, `skipped`, `done` |
+| `GET /live/imagery-versions?lat&lon` | point WGS 84 | versions de la carte satellite (Esri Wayback) où l'image change en ce point, avec date de prise de vue et capteur |
+| `POST /live/parcel-comparison` | `{"geometry", "versions"?: [n1, n2], "dates"?: [d1, d2]}` | compare deux dates : `start`, `imagery`, `trees`, `alignment`, `done` (arbres disparus et à vérifier), `error` |
 
 - **Image satellite** : tuiles Esri World Imagery au zoom 18 (environ 0,5 m/px), mises en cache sur disque. Ce n'est
   pas une image du jour : `imagery.metadata` (ou l'événement `metadata`, si le service d'Esri répond plus tard)
   donne la date de prise de vue, le capteur et la précision de position annoncés par Esri.
-- **Arbres** : détecteur YOLO11n satellite (`couronnes_sat_yolo11n.onnx`) s'il est présent, méthode OpenCV sinon ;
-  une détection sans végétation (indice ExG sous le seuil d'Otsu de la parcelle) est écartée.
+- **Arbres** : détecteur YOLO11n satellite (`couronnes_sat_yolo11n.onnx`) s'il est présent, méthode OpenCV sinon.
+  Avec OpenCV seulement, une détection sans végétation (indice ExG sous le seuil d'Otsu de la parcelle) est écartée ;
+  avec YOLO ce filtre n'est pas appliqué (les oliviers gris-vert de l'imagerie Esri tombent souvent sous le seuil).
+  Les détections YOLO faibles (score entre 0,03 et le seuil du modèle) ne sont pas des arbres, mais empêchent de
+  signaler un emplacement vide tout près (0,3 fois l'écartement entre arbres). La parcelle est traitée par blocs de
+  512 px ; un arbre sur la frontière de deux blocs est compté une fois.
 - **États**, relatifs aux autres arbres de la même parcelle (au moins 10 arbres) : `VIGOROUS`, `WATCH` (couronne plus
   petite de 25 % que la médiane, ou nettement moins verte), `WEAK` (plus petite de 50 %, ou très peu verte). Ce sont
   des indices visibles pour prioriser une inspection, pas un diagnostic de maladie.
-- **Emplacements vides** (`MISSING`) : point de la grille de plantation sans arbre, encadré par des arbres de la même
-  rangée. Signalés seulement si la plantation est régulière (au moins 60 % des arbres ont leurs voisins attendus).
+- **Emplacements vides** (`MISSING`, avec `confidence`) : nœud d'une grille de plantation estimée localement (cases de
+  40 m), encadré par des arbres sur la même rangée et sur les rangées voisines, loin du bord, avec un aspect de sol nu.
+  Mesure hors Meknès (OQDS, Test, vérité par NDVI WorldView-2) : 93,5 % des emplacements signalés sont bien du sol nu,
+  mais très peu d'arbres arrachés sont retrouvés (rappel faible) : la règle s'abstient quand la plantation est irrégulière.
 - **Drone** : pose lue dans l'EXIF/XMP DJI (GPS, hauteur, cap, caméra) ; image remise à 1,7 cm/px ; chaque image est
-  recalée sur les arbres déjà vus (dérive GPS) puis fusionnée (même arbre à moins de 2,5 m).
+  recalée sur les arbres déjà vus (similitude : translation, petite rotation et échelle ; l'échelle commune au vol corrige
+  l'erreur de hauteur du drone) puis fusionnée un pour un ; un arbre doit être revu sur au moins un tiers des images qui
+  le couvrent. Une couronne coupée par le bord de l'image n'est pas évaluée (`UNKNOWN`) tant qu'elle n'est pas vue entière.
+- **Deux dates** : versions d'archive de la même carte (Esri Wayback). Les deux images sont recalées (corrélation puis
+  paires d'arbres) ; un arbre vu à la date ancienne est « disparu » seulement sans détection proche, avec un aspect de sol
+  à la date récente et des voisins toujours présents ; sinon « à vérifier ». Sans YOLO, ou si le recalage est ambigu,
+  tout passe en « à vérifier ». Le détecteur voit moins d'arbres sur les images anciennes ou d'hiver : beaucoup de
+  disparitions réelles peuvent être manquées.
 
 ### Codes d'erreur
 
@@ -104,8 +119,9 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | 404 | `IMAGE_NOT_FOUND` | Fichier absent |
 | 409 | `PROCESSING_NOT_DONE` | Change Detection appelé avant Image Processing pour ce job |
 | 422 | `INCOMPATIBLE_RESOLUTION`, `INCOMPATIBLE_BANDS`, `INCOMPATIBLE_RADIOMETRY`, `IMAGE_NOT_GEOREFERENCED`, `PARCEL_OUTSIDE_IMAGE`, `TREES_OUTSIDE_IMAGE` | Image inutilisable par les modèles |
-| 422 (direct) | `INVALID_GEOMETRY`, `PARCEL_TOO_LARGE`, `SATELLITE_NO_DATA` | Parcelle invalide, de plus de 100 ha, ou sans image détaillée |
+| (flux, HTTP 200) | `INVALID_GEOMETRY`, `PARCEL_TOO_LARGE`, `SATELLITE_NO_DATA`, `SATELLITE_UNAVAILABLE`, `LIVE_DETECTION_FAILED` ; comparaison : `NOT_ENOUGH_VERSIONS`, `SAME_IMAGERY`, `UNKNOWN_VERSION`, `WAYBACK_UNAVAILABLE`, `LIVE_COMPARISON_FAILED` ; démo drone : `REPLAY_FAILED` | Détection en direct : le flux est déjà ouvert, l'erreur arrive comme dernier événement `{"type": "error", "code", "message"}` (parcelle invalide ou hors limites, plus de 100 ha ou plus de 400 tuiles, pas d'image détaillée, fond satellite injoignable, erreur interne) |
 | 404 (direct) | `FLIGHT_NOT_FOUND` | Vol inconnu ou expiré (1 h) |
+| 413 / 429 (direct) | `IMAGE_TOO_LARGE`, `TOO_MANY_FLIGHTS` | Image de plus de 40 Mo ; trop de vols actifs en même temps |
 | 502 / 503 | `COPERNICUS_UNAVAILABLE`, `COPERNICUS_CREDENTIALS_MISSING`, `MODEL_UNAVAILABLE`, `SATELLITE_UNAVAILABLE`, `DEMO_FLIGHT_UNAVAILABLE` | Dépendance indisponible |
 
 ## Modèles (`models/`)
@@ -115,12 +131,13 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `siamese_v2_seed0..4.onnx` + `siamese_v2.json` | Siamese CNN v2, ensemble de 5 graines | WorldView-2 RGB 8 bits, 0,5 m (OQDS, Pouilles) | Scores identiques à l'étude DL sur le Test OQDS (écart max 1,5e-7) |
 | `couronnes_yolo11n.onnx` + `couronnes_yolo11n.json` | YOLO11n, détection de couronnes | Images drone ≈ 1,7 cm/px | Test OliveTreeCrownsDb : F1 0,82, mAP50 0,84 |
 | — (`opencv_crowns.py`) | Méthode OpenCV (différence de gaussiennes) | Satellite 0,3-0,7 m | Test OQDS : précision 0,45, rappel 0,53, F1 0,48 |
-| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,63 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,66 (OpenCV 0,56) |
+| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,69, précision 0,88, rappel 0,56 (OpenCV 0,56) |
 
 Le détecteur satellite est entraîné sur des jeux publics où **tous** les arbres sont étiquetés (OAM-TCD, Bengaluru
 WorldView-3, arbres hyperarides, CC BY 4.0) et sur OQDS 2019, ramenés à 0,5 m/px. OQDS seul ne suffit pas : ses points
 ne couvrent qu'environ la moitié des couronnes visibles, et ceux de 2020-2021 ne tombent plus sur les couronnes.
-Le modèle et son seuil sont choisis sur la Validation ; le verger de Meknès, absent de l'entraînement, sert de test
+Le modèle, son seuil (0,12) et le recouvrement de la NMS (0,2) sont choisis sur la Validation ; YOLO11s (+0,008 de F1,
+3,7 fois plus lent sur CPU) et l'ajout d'AgroForestree (moins bon) ont été essayés et écartés ; le verger de Meknès, absent de l'entraînement, sert de test
 indépendant avec les arbres du vol drone comme référence (`couronnes_sat_yolo11n.json`, `test_independant_meknes`).
 
 `siamese_v2.json` contient la normalisation, le seuil (0,7185, F1 maximal en Validation) et les garde-fous G1-G5,

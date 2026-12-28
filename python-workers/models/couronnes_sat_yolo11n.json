@@ -1,9 +1,11 @@
 {
   "nom": "couronnes_sat_yolo11n",
   "variante": "tout",
+  "architecture": "YOLO11n",
   "description": "YOLO11n (pré-entraîné COCO) affiné sur des tuiles de 500 px à 0,5 m/px : OAM-TCD, Bengaluru WV3, arbres hyperarides et OQDS 2019",
-  "seuil_score": 0.14,
-  "sha256": "2623b02323038f80f0f800d6d741bf073d7d5b006a7ef3975b5b010fbac1281e",
+  "nms_iou": 0.2,
+  "seuil_score": 0.12,
+  "sha256": "f9947b62928a97f2bad90d6c82d6055ecd761215f71477c629a8e2aa033ae563",
   "tuile_px": 500,
   "entree_px": 1024,
   "gsd_m": 0.5,
@@ -13,73 +15,73 @@
   ],
   "validation": {
     "oamtcd": {
-      "seuil": 0.14,
-      "precision": 0.644,
-      "rappel": 0.543,
-      "f1": 0.589,
+      "seuil": 0.12,
+      "precision": 0.64,
+      "rappel": 0.556,
+      "f1": 0.595,
       "arbres": 18240,
-      "detections": 15393
+      "detections": 15826
     },
     "bengaluru": {
-      "seuil": 0.14,
-      "precision": 0.68,
-      "rappel": 0.727,
-      "f1": 0.703,
+      "seuil": 0.12,
+      "precision": 0.724,
+      "rappel": 0.747,
+      "f1": 0.735,
       "arbres": 2302,
-      "detections": 2463
+      "detections": 2373
     },
     "hyperaride": {
-      "seuil": 0.14,
-      "precision": 0.642,
-      "rappel": 0.669,
-      "f1": 0.655,
+      "seuil": 0.12,
+      "precision": 0.643,
+      "rappel": 0.678,
+      "f1": 0.66,
       "arbres": 1336,
-      "detections": 1392
+      "detections": 1408
     },
     "oqds2019": {
-      "seuil": 0.14,
-      "precision": 0.592,
-      "rappel": 0.538,
-      "f1": 0.563,
+      "seuil": 0.12,
+      "precision": 0.58,
+      "rappel": 0.566,
+      "f1": 0.573,
       "arbres": 8835,
-      "detections": 8035
+      "detections": 8611
     },
-    "f1_moyen": 0.627
+    "f1_moyen": 0.641
   },
   "test": {
     "oamtcd": {
-      "seuil": 0.14,
-      "precision": 0.656,
-      "rappel": 0.601,
-      "f1": 0.627,
+      "seuil": 0.12,
+      "precision": 0.654,
+      "rappel": 0.613,
+      "f1": 0.633,
       "arbres": 13515,
-      "detections": 12397
+      "detections": 12653
     },
     "bengaluru": {
-      "seuil": 0.14,
-      "precision": 0.615,
-      "rappel": 0.649,
-      "f1": 0.632,
+      "seuil": 0.12,
+      "precision": 0.639,
+      "rappel": 0.67,
+      "f1": 0.654,
       "arbres": 2987,
-      "detections": 3149
+      "detections": 3132
     },
     "hyperaride": {
-      "seuil": 0.14,
-      "precision": 0.683,
-      "rappel": 0.694,
-      "f1": 0.688,
+      "seuil": 0.12,
+      "precision": 0.708,
+      "rappel": 0.71,
+      "f1": 0.709,
       "arbres": 1849,
-      "detections": 1881
+      "detections": 1855
     },
     "oqds2019": {
-      "seuil": 0.14,
-      "precision": 0.603,
-      "rappel": 0.532,
-      "f1": 0.565,
+      "seuil": 0.12,
+      "precision": 0.593,
+      "rappel": 0.561,
+      "f1": 0.577,
       "arbres": 8492,
-      "detections": 7481
+      "detections": 8035
     },
-    "f1_moyen": 0.628
+    "f1_moyen": 0.643
   },
   "reference_opencv_test": {
     "oamtcd": {
@@ -117,7 +119,7 @@
     "f1_moyen": 0.213
   },
   "mesure": "arbre retrouvé si une détection est à moins de 2,5 m (appariement un pour un)",
-  "choix": "variante et seuil choisis sur la Validation seulement (F1 moyen des quatre sources)",
+  "choix": "variante, seuil et recouvrement de la NMS choisis sur la Validation seulement (F1 moyen des quatre sources)",
   "sources": {
     "OAM-TCD": "Veitch-Michaelis et al. 2024, CC BY 4.0",
     "Bengaluru WV3": "Zenodo 15233073, CC BY 4.0",
@@ -129,15 +131,15 @@
     "description": "Verger de Meknès (aucune image de Meknès à l'entraînement), image Esri WorldView-3 du 23/06/2025, référence : arbres du vol drone du 27/04/2021",
     "zone_ha": 3.89,
     "mesure_locale": {
-      "precision": 0.855,
-      "recall": 0.535,
-      "f1": 0.658,
-      "countRatioMedian": 0.595
+      "precision": 0.882,
+      "recall": 0.563,
+      "f1": 0.687,
+      "countRatioMedian": 0.63
     },
     "mesure_globale": {
-      "precision": 0.489,
-      "recall": 0.305,
-      "f1": 0.375
+      "precision": 0.488,
+      "recall": 0.311,
+      "f1": 0.38
     },
     "opencv_mesure_locale": {
       "precision": 0.797,
@@ -149,6 +151,21 @@
       "La référence est elle-même une détection (YOLO11n, F1 0,82 sur le test OliveTreeCrownsDb).",
       "Un seul verger, un seul vol : ce n'est pas une mesure générale.",
       "La carte des arbres drone est déformée (dérive du GPS et de l'altitude) : un seul décalage global ne superpose pas tout le verger, d'où la mesure locale (localAlignment), qui juge la présence et non la position exacte."
-    ]
+    ],
+    "lacunes_mesure_locale": {
+      "reported": 16,
+      "noDroneTreeWithin2m": 1,
+      "precision": 0.062
+    },
+    "reglages": "seuil 0,12 et NMS 0,2 choisis sur la Validation ; Meknès mesuré une seule fois après ce choix",
+    "avant_nms_0_2": {
+      "mesure_locale_f1": 0.658,
+      "mesure_globale_f1": 0.375,
+      "lacunes_mesure_locale": {
+        "reported": 49,
+        "noDroneTreeWithin2m": 15,
+        "precision": 0.306
+      }
+    }
   }
 }

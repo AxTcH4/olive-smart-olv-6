@@ -160,6 +160,9 @@ services:
     environment:
       <<: *common-env
       JWT_SECRET: ${JWT_SECRET:?set it in ifra/.env (see ../.env.example)}
+      # workers Python lancés sur la machine hôte (détection en direct /api/live/**)
+      WORKERS_URL: ${WORKERS_URL:-http://host.docker.internal:8000}
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:${DEMO_GATEWAY_PORT:-8080}:8080"]
     depends_on:
       eureka: {condition: service_healthy}

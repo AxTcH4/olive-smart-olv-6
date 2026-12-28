@@ -29,14 +29,18 @@ OTEL_TRACES_ENDPOINT = os.environ.get("OTEL_TRACES_ENDPOINT", "")
 TRACING_SAMPLING_PROBABILITY = float(os.environ.get("TRACING_SAMPLING_PROBABILITY", "0.1"))
 LOG_LEVEL = os.environ.get("OLIVESMART_LOG_LEVEL", "INFO")
 
-# Détection en direct sur la carte satellite (module live). Esri World Imagery : extraction automatique autorisée
-# pour un usage non commercial, attribution obligatoire. Zoom 18 : environ 0,5 m/px, l'échelle des modèles satellite.
+# Détection en direct sur la carte satellite (module live). Esri World Imagery : sous licence Esri (Master Agreement),
+# attribution obligatoire, collecte systématique et redistribution des tuiles interdites, extraction automatique
+# prévue via un compte ArcGIS. Prototype académique : seules les tuiles de la parcelle sont lues (voir tiles.py).
+# Zoom 18 : environ 0,5 m/px, l'échelle des modèles satellite.
 SAT_TILE_URL = os.environ.get(
     "OLIVESMART_SAT_TILE_URL",
     "https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}")
 SAT_ATTRIBUTION = os.environ.get("OLIVESMART_SAT_ATTRIBUTION", "Esri, Maxar, Earthstar Geographics")
 SAT_ZOOM = int(os.environ.get("OLIVESMART_SAT_ZOOM", "18"))
 SAT_MAX_AREA_HA = float(os.environ.get("OLIVESMART_SAT_MAX_AREA_HA", "100"))
+# emprise maximale en tuiles de 256 px (100 ha en carré ≈ 100 tuiles au zoom 18) : bloque les polygones très fins
+SAT_MAX_TILES = int(os.environ.get("OLIVESMART_SAT_MAX_TILES", "400"))
 
 # Rejeu d'un vol de drone réel (photos JPEG avec GPS EXIF), pour la démonstration du mode drone.
 DRONE_DEMO_DIR = os.environ.get("OLIVESMART_DRONE_DEMO_DIR", "")
@@ -45,3 +49,18 @@ DRONE_DEMO_DIR = os.environ.get("OLIVESMART_DRONE_DEMO_DIR", "")
 SAT_METADATA_ROOT = os.environ.get("OLIVESMART_SAT_METADATA_ROOT",
                                    "https://metadata.maptiles.arcgis.com/arcgis/rest/services")
 SAT_METADATA_URL = os.environ.get("OLIVESMART_SAT_METADATA_URL", "")
+
+# Comparaison de deux dates (archives World Imagery Wayback d'Esri : une version de la carte par publication).
+# Même licence que World Imagery (Esri Master Agreement) : consultation de quelques tuiles, pas d'export hors ligne.
+WAYBACK_CONFIG_URL = os.environ.get(
+    "OLIVESMART_WAYBACK_CONFIG_URL",
+    "https://s3-us-west-2.amazonaws.com/config.maptiles.arcgis.com/waybackconfig.json")
+WAYBACK_TILEMAP_URL = os.environ.get(
+    "OLIVESMART_WAYBACK_TILEMAP_URL",
+    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/MapServer/tilemap/{release}/{z}/{y}/{x}")
+WAYBACK_TILE_URL = os.environ.get(
+    "OLIVESMART_WAYBACK_TILE_URL",
+    "https://wayback.maptiles.arcgis.com/arcgis/rest/services/World_Imagery/WMTS/1.0.0/default028mm/MapServer/tile/"
+    "{release}/{z}/{y}/{x}")
+WAYBACK_MAX_VERSIONS = int(os.environ.get("OLIVESMART_WAYBACK_MAX_VERSIONS", "12"))
+COMPARE_MAX_AREA_HA = float(os.environ.get("OLIVESMART_COMPARE_MAX_AREA_HA", "50"))

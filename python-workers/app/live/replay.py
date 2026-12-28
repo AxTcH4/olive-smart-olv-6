@@ -4,7 +4,8 @@ Les photos (JPEG avec GPS, hauteur et cap dans les métadonnées) sont lues dans
 des noms de fichier, qui est l'ordre de prise de vue d'un drone DJI. Chaque photo passe par le même traitement que
 POST /live/drone/frames ; le flux envoie aussi un aperçu réduit de la photo pour l'afficher à l'écran.
 
-Événements : start, frame (aperçu, couronnes, emprise, arbres du vol), done (résumé), error.
+Événements : start, frame (aperçu, couronnes, emprise, arbres du vol), skipped (photo illisible, sautée),
+done (résumé), error.
 """
 from __future__ import annotations
 
@@ -45,25 +46,40 @@ def _preview(rgb: np.ndarray) -> str:
 
 
 async def replay(model, max_frames: int | None) -> AsyncIterator[dict]:
+    """Rejoue le vol ; une photo illisible est sautée (événement skipped) sans arrêter le vol. Le flux se termine
+    toujours par done ou error."""
     try:
         photos = demo_photos()[:max_frames] if max_frames else demo_photos()
         session = drone.new_session()
         yield {"type": "start", "frames": len(photos), "flightId": session.id}
-        t_start, total_detect = time.perf_counter(), 0
+        t_start, total_detect, done_frames, skipped = time.perf_counter(), 0, 0, 0
         for k, path in enumerate(photos, 1):
-            frame = await run_in_threadpool(drone.read_frame, path.read_bytes())
-            result = await run_in_threadpool(drone.process_frame, model, frame, session)
+            try:
+                frame = await run_in_threadpool(drone.read_frame, path.read_bytes())
+                result = await run_in_threadpool(drone.process_frame, model, frame, session)
+                preview = await run_in_threadpool(_preview, frame.rgb)
+            except (WorkerError, OSError) as exc:
+                if isinstance(exc, WorkerError) and exc.code == "MODEL_UNAVAILABLE":
+                    raise
+                skipped += 1
+                yield {"type": "skipped", "index": k, "total": len(photos), "name": path.name,
+                       "message": exc.message if isinstance(exc, WorkerError) else "Photo illisible."}
+                continue
             total_detect += result["detectionMs"]
-            preview = await run_in_threadpool(_preview, frame.rgb)
+            done_frames += 1
             yield {"type": "frame", "index": k, "total": len(photos), "name": path.name, "preview": preview, **result}
-        multi = [t for t in session.trees if t["views"] > 1]
+        trees = [t for t in session.trees if session.confirmed(t)]
+        multi = [t for t in trees if t["views"] > 1]
         spreads = [t.get("spreadM", 0.0) for t in multi]
-        counts = {s: sum(t.get("state") == s for t in session.trees) for s in ("VIGOROUS", "WATCH", "WEAK", "UNKNOWN")}
-        yield {"type": "done", "frames": len(photos), "trees": len(session.trees), "counts": counts,
-               "seenSeveralTimes": len(multi),
+        counts = {s: sum(t.get("state") == s for t in trees) for s in ("VIGOROUS", "WATCH", "WEAK", "UNKNOWN")}
+        yield {"type": "done", "frames": done_frames, "skipped": skipped, "trees": len(trees), "counts": counts,
+               "seenSeveralTimes": len(multi), "unconfirmed": len(session.trees) - len(trees),
                "positionSpreadM": {"median": round(float(np.median(spreads)), 2) if spreads else None,
                                    "p90": round(float(np.percentile(spreads, 90)), 2) if spreads else None},
-               "meanDetectionMs": round(total_detect / len(photos)),
+               "flightScale": round(abs(session.scale), 4),
+               "meanDetectionMs": round(total_detect / done_frames) if done_frames else None,
                "totalMs": round((time.perf_counter() - t_start) * 1000)}
     except WorkerError as exc:
         yield {"type": "error", "code": exc.code, "message": exc.message}
+    except Exception:  # noqa: BLE001 - le flux doit toujours se terminer par un événement lisible
+        yield {"type": "error", "code": "REPLAY_FAILED", "message": "Le rejeu du vol a échoué."}

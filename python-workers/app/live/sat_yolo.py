@@ -21,7 +21,7 @@ from ..image_processing import yolo_crowns
 
 MODEL_FILE = config.MODELS_DIR / "couronnes_sat_yolo11n.onnx"
 MODEL_CARD = config.MODELS_DIR / "couronnes_sat_yolo11n.json"
-NMS_IOU = 0.5
+NMS_IOU = 0.5           # valeur par défaut si la fiche du modèle ne donne pas nms_iou
 MAX_DET = 1000          # une tuile de 250 m peut contenir plusieurs centaines d'oliviers
 PAD = 114
 WEAK_CONF = 0.03        # détections faibles : ne font pas un arbre, mais empêchent de signaler un emplacement vide
@@ -34,10 +34,12 @@ class SatYolo:
     tile: int
     size: int
     gsd_m: float = 0.5
+    nms_iou: float = NMS_IOU
+    arch: str = "YOLO11n"
 
     @property
     def name(self) -> str:
-        return "YOLO11n satellite (0,5 m)"
+        return f"{self.arch} satellite (0,5 m)"
 
 
 def load_model(threads: int) -> SatYolo | None:
@@ -50,7 +52,8 @@ def load_model(threads: int) -> SatYolo | None:
     so = ort.SessionOptions()
     so.intra_op_num_threads = threads
     session = ort.InferenceSession(str(MODEL_FILE), sess_options=so, providers=["CPUExecutionProvider"])
-    return SatYolo(session, float(card["seuil_score"]), int(card["tuile_px"]), int(card["entree_px"]))
+    return SatYolo(session, float(card["seuil_score"]), int(card["tuile_px"]), int(card["entree_px"]),
+                   nms_iou=float(card.get("nms_iou", NMS_IOU)), arch=card.get("architecture", "YOLO11n"))
 
 
 def _letterbox(rgb: np.ndarray, size: int):
@@ -64,13 +67,13 @@ def _letterbox(rgb: np.ndarray, size: int):
     return np.ascontiguousarray(im.transpose(2, 0, 1)[None], dtype=np.float32) / 255.0, r, left, top
 
 
-def _postprocess(output: np.ndarray, r: float, left: int, top: int, shape, conf: float):
+def _postprocess(output: np.ndarray, r: float, left: int, top: int, shape, conf: float, iou: float = NMS_IOU):
     p = output[0].T
     p = p[p[:, 4] >= conf]
     if not len(p):
         return np.zeros((0, 4)), np.zeros(0)
     b = np.c_[p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2, p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2]
-    k = yolo_crowns.nms(b, p[:, 4], NMS_IOU)[:MAX_DET]
+    k = yolo_crowns.nms(b, p[:, 4], iou)[:MAX_DET]
     b = (b[k] - [left, top, left, top]) / r
     h, w = shape
     b[:, [0, 2]] = b[:, [0, 2]].clip(0, w)
@@ -100,14 +103,14 @@ def detect(model: SatYolo, rgb: np.ndarray, gsd_m: float, conf: float | None = N
         for x0 in xs:
             tile = img[max(y0, 0):y0 + model.tile, max(x0, 0):x0 + model.tile]
             x, r, left, top = _letterbox(tile, model.size)
-            b, s = _postprocess(model.session.run(None, {name: x})[0], r, left, top, tile.shape[:2], conf)
+            b, s = _postprocess(model.session.run(None, {name: x})[0], r, left, top, tile.shape[:2], conf, model.nms_iou)
             if len(b):
                 B.append(b + [max(x0, 0), max(y0, 0)] * 2)
                 S.append(s)
     if not B:
         return []
     boxes, scores = np.concatenate(B), np.concatenate(S)
-    keep = yolo_crowns.nms(boxes, scores, NMS_IOU)            # doublons dans les recouvrements de tuiles
+    keep = yolo_crowns.nms(boxes, scores, model.nms_iou)      # doublons dans les recouvrements de tuiles
     crowns = []
     for (x1, y1, x2, y2), s in zip(boxes[keep] / scale, scores[keep]):
         crowns.append({"cx": (x1 + x2) / 2, "cy": (y1 + y2) / 2,

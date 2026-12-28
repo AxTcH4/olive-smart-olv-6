@@ -112,6 +112,94 @@ def test_no_gaps_on_irregular_planting():
     assert gaps == [] and not info["regular"]
 
 
+def test_gaps_local_grid_two_blocks_of_different_orientation():
+    """Deux blocs côte à côte (0° et 35°) : une grille unique ne les décrit pas, la grille locale si."""
+    a, ua, va = _grid(nx=14, ny=16, angle_deg=0.0, removed={(7, 8)})
+    b, ub, vb = _grid(nx=14, ny=16, angle_deg=35.0, removed={(6, 7)})
+    shift = np.array([140.0, 0.0])
+    gaps, info = tree_state.find_gaps(np.vstack([a, b + shift]), lambda p: True)
+    expected = [7 * ua + 8 * va, 6 * ub + 7 * vb + shift]
+    assert info["regular"] and info["regularCells"] >= 2
+    for e in expected:
+        assert min(np.linalg.norm(g - e) for g in gaps) < 1.0
+    assert len(gaps) == 2
+
+
+def test_missing_row_is_not_a_series_of_gaps():
+    """Une rangée entière manquante (chemin) : pas d'arbre de part et d'autre sur les rangées voisines."""
+    xy, u, v = _grid(nx=14, ny=12, removed={(i, 6) for i in range(14)})
+    gaps, _ = tree_state.find_gaps(xy, lambda p: True)
+    assert gaps == []
+
+
+def test_gap_near_parcel_edge_is_dropped():
+    xy, u, v = _grid(removed={(5, 4)})
+    hole = 5 * u + 4 * v
+    gaps, _ = tree_state.find_gaps(xy, lambda p: True, edge_distance=lambda p: 50.0)
+    assert len(gaps) == 1
+    # bord de la parcelle à 2 m du nœud : moins d'une demi-maille, l'emplacement n'est pas signalé
+    gaps, _ = tree_state.find_gaps(xy, lambda p: True, edge_distance=lambda p: 2.0 if np.linalg.norm(p - hole) < 1 else 50.0)
+    assert gaps == []
+
+
+def test_weak_detection_vetoes_gap_and_lowers_confidence():
+    xy, u, v = _grid(removed={(5, 4)})
+    hole = 5 * u + 4 * v
+    near = tree_state.find_gaps_scored(xy, lambda p: True, weak_xy=hole[None] + [0.5, 0.0])[0]
+    assert near == []                                             # petit arbre peut-être là
+    mid = tree_state.find_gaps_scored(xy, lambda p: True, weak_xy=hole[None] + [2.5, 0.0])[0]
+    far = tree_state.find_gaps_scored(xy, lambda p: True, weak_xy=hole[None] + [30.0, 0.0])[0]
+    assert len(mid) == len(far) == 1
+    assert 0 <= mid[0]["confidence"] < far[0]["confidence"] <= 1
+
+
+def _orchard_image(holes=(), dark_holes=(), n=12, step=12, gsd=0.5):
+    """Image d'une grille de couronnes sombres sur sol clair ; renvoie l'image et les arbres (m, y vers le nord)."""
+    h = w = n * step
+    img = np.full((h, w, 3), SOIL, np.uint8)
+    yy, xx = np.mgrid[:h, :w]
+    trees = []
+    for i in range(n):
+        for j in range(n):
+            cx, cy = step // 2 + step * i, step // 2 + step * j
+            if (i, j) in holes:
+                continue
+            disc = (xx - cx) ** 2 + (yy - cy) ** 2 <= 16
+            img[disc] = CROWN
+            if (i, j) not in dark_holes:                           # couronne visible mais manquée par le détecteur
+                trees.append((cx * gsd, -cy * gsd))
+    return img, np.array(trees, float)
+
+
+def test_soil_likeness_sampler_tells_crown_from_soil():
+    img, _ = _orchard_image()
+    to_px = lambda p: (p[0] / 0.5, -p[1] / 0.5)                   # noqa: E731
+    look = tree_state.soil_likeness_sampler(img, np.ones(img.shape[:2], bool), to_px, 0.5)
+    crown, soil = np.array([3.0, -3.0]), np.array([6.0, -6.0])     # centre d'une couronne ; entre quatre couronnes
+    assert look(crown) < 0.2 and look(soil) > 0.8
+
+
+def test_gap_on_a_visible_crown_is_rejected():
+    """Nœud sans détection mais couronne sombre sur l'image : arbre manqué par le détecteur, pas un emplacement vide."""
+    img, xy = _orchard_image(holes={(5, 5)}, dark_holes={(7, 4)})
+    to_px = lambda p: (p[0] / 0.5, -p[1] / 0.5)                   # noqa: E731
+    zone = tree_state.ZoneMask(np.ones(img.shape[:2], bool), 0.5, to_px)
+    look = tree_state.soil_likeness_sampler(img, zone.mask, to_px, 0.5)
+    found, _ = tree_state.find_gaps_scored(xy, zone.contains, edge_distance=zone.edge_distance, look=look)
+    assert len(found) == 1
+    assert np.linalg.norm(found[0]["xy"] - np.array([33.0, -33.0])) < 1.0     # le vrai trou (5, 5)
+    assert found[0]["soil"] > 0.8
+
+
+def test_zone_mask_edge_distance():
+    mask = np.zeros((100, 100), bool)
+    mask[10:90, 10:90] = True
+    zone = tree_state.ZoneMask(mask, 0.5, lambda p: (p[0] / 0.5, -p[1] / 0.5))
+    assert zone.contains(np.array([25.0, -25.0])) and not zone.contains(np.array([2.0, -2.0]))
+    assert 19 < zone.edge_distance(np.array([25.0, -25.0])) < 21                 # 40 px du bord = 20 m
+    assert zone.edge_distance(np.array([2.0, -2.0])) == 0.0
+
+
 # --------------------------------------------------------------------------- parcelle (tuiles simulées)
 MISSING = {(8, 8), (11, 5)}                       # positions de la grille sans arbre
 
@@ -170,6 +258,31 @@ def test_parcel_stream_finds_the_orchard(fake_satellite):
     assert 0.8 * expected < n < 1.1 * expected
     assert done["summary"]["grid"]["regular"]
     assert done["summary"]["counts"]["VIGOROUS"] > 0.8 * n
+
+
+def test_parcel_gaps_are_the_missing_trees(monkeypatch):
+    """Les emplacements signalés tombent sur les arbres retirés de la fausse oliveraie et portent une confiance."""
+    import asyncio
+    origin = {}
+
+    async def fetch(z, tx0, ty0, tx1, ty1):
+        origin.update(z=z, tx0=tx0, ty0=ty0)
+        return _fake_mosaic(z, tx0, ty0, tx1, ty1)
+
+    async def metadata(lon, lat):
+        return None
+
+    monkeypatch.setattr(tiles, "fetch_mosaic", fetch)
+    monkeypatch.setattr(tiles, "imagery_metadata", metadata)
+    events = asyncio.run(_events(_square()))
+    done = next(e for e in events if e["type"] == "done")
+    assert done["gaps"]
+    holes = [geo.global_px_to_lonlat(np.array([origin["tx0"] * 256 + 6 + 12 * i]),
+                                     np.array([origin["ty0"] * 256 + 6 + 12 * j]), origin["z"]) for i, j in MISSING]
+    for g in done["gaps"]:
+        assert g["state"] == "MISSING" and 0 <= g["confidence"] <= 1
+        d = min(geo.metres_between(g["lon"], g["lat"], float(lon[0]), float(lat[0])) for lon, lat in holes)
+        assert d < 2.0
 
 
 def test_parcel_detector_box_on_image_edge(fake_satellite):
@@ -289,6 +402,147 @@ def test_unknown_flight_is_404():
     assert exc.value.status == 404
 
 
+def _flight_frames(q=0.92, n_frames=8, step=8.0):
+    """Vol simulé le long d'un verger 6 x 6 m : chaque photo voit les arbres à moins de 25 x 18 m de son centre, avec
+    des distances fausses du facteur q (hauteur relative du drone fausse, comme sur le vol réel)."""
+    trees = [(6.0 * i, 6.0 * j) for i in range(-6, 6 + n_frames * 2) for j in range(-5, 6)]
+    frames = []
+    for k in range(n_frames):
+        ge, gn = k * step, 0.0
+        seen = [(e, n) for e, n in trees if abs(e - ge) < 25 and abs(n - gn) < 18]
+        found = []
+        for e, n in seen:
+            de, dn = ge + q * (e - ge), gn + q * (n - gn)
+            dlat, dlon = _metres_to_deg(de, dn)
+            found.append(_tree(LAT + dlat, LON + dlon))
+        clat, clon = _metres_to_deg(ge, gn)
+        frames.append((found, (LAT + clat, LON + clon), seen))
+    return frames
+
+
+def test_flight_scale_is_estimated_and_trees_are_not_duplicated():
+    s = drone.FlightSession("t")
+    distinct = set()
+    for found, centre, seen in _flight_frames():
+        s.align(found, centre, (25.0, 18.0, 0.0))
+        s.merge(found)
+        distinct |= set(seen)
+    assert abs(abs(s.scale) - 1 / 0.92) < 0.02
+    assert len(s.trees) == len(distinct)
+
+
+def test_flight_one_to_one_keeps_two_detections_of_one_frame_apart():
+    s = drone.FlightSession("t")
+    s.merge([_tree(LAT, LON)])
+    d1, d2 = _metres_to_deg(0.3, 0.0), _metres_to_deg(-1.6, 0.0)
+    assert s.merge([_tree(LAT + d1[0], LON + d1[1]), _tree(LAT + d2[0], LON + d2[1])]) == 1
+    assert len(s.trees) == 2 and sorted(t["views"] for t in s.trees) == [1, 2]
+
+
+def test_flight_rarely_seen_tree_is_not_published():
+    s = drone.FlightSession("t")
+    s.merge([_tree(LAT, LON)])
+    s.trees[0]["_cover"] = 6                     # couvert par six photos, détecté une seule fois
+    assert s.public_trees() == []
+    s.trees[0]["_cover"] = 3
+    assert len(s.public_trees()) == 1 and "_obs" not in s.public_trees()[0]
+
+
+def test_flight_prefers_measurements_of_an_uncut_crown():
+    s = drone.FlightSession("t")
+    cut = dict(_tree(LAT, LON, score=0.95), areaM2=2.0, partial=True)
+    s.merge([cut])
+    assert s.trees[0]["partial"]
+    s.merge([dict(_tree(LAT, LON, score=0.6), areaM2=11.0)])
+    assert not s.trees[0]["partial"] and s.trees[0]["areaM2"] == 11.0
+
+
+def test_flight_states_skip_cut_crowns():
+    trees = [dict(_tree(LAT, LON), areaM2=10.0 + 0.1 * k, greenness=0.1 + 0.001 * k) for k in range(12)]
+    trees.append(dict(_tree(LAT, LON), areaM2=0.5, partial=True))
+    ref = drone.assign_flight_states(trees)
+    assert trees[-1]["state"] == "UNKNOWN" and trees[-1]["reasons"] == ["Couronne coupée par le bord de la photo."]
+    assert 10.0 <= ref["medianAreaM2"] <= 11.2                         # la couronne coupée n'entre pas dans la médiane
+    assert all(t["state"] != "UNKNOWN" for t in trees[:-1])
+
+
+def test_process_frame_flags_crowns_cut_by_the_edge(monkeypatch):
+    boxes = [{"cx": 30.0, "cy": 100.0, "box": [0.0, 60.0, 60.0, 140.0], "score": 0.9},
+             {"cx": 400.0, "cy": 300.0, "box": [350.0, 250.0, 450.0, 350.0], "score": 0.9}]
+    for b in boxes:
+        x1, y1, x2, y2 = b["box"]
+        b["contour"] = np.array([[x1, y1], [x2, y1], [x2, y2], [x1, y2]], float)
+        b["area_px"] = math.pi / 4 * (x2 - x1) * (y2 - y1)
+    monkeypatch.setattr(drone, "detect_crowns", lambda model, rgb: [dict(b) for b in boxes])
+    frame = drone.Frame(np.full((600, 800, 3), 120, np.uint8), geo.DronePose(LAT, LON, 61.0, 0.0), None, 0.017)
+    r = drone.process_frame(object(), frame, drone.FlightSession("t"))
+    assert [b["partial"] for b in r["boxes"]] == [True, False]
+    cut = [t for t in r["trees"] if t["partial"]]
+    assert len(cut) == 1 and cut[0]["state"] == "UNKNOWN"
+
+
+def test_too_many_active_flights_is_429(monkeypatch):
+    monkeypatch.setattr(drone, "_sessions", {})
+    monkeypatch.setattr(drone, "MAX_SESSIONS", 2)
+    first = drone.new_session()
+    drone.new_session()
+    with pytest.raises(WorkerError) as exc:
+        drone.new_session()
+    assert exc.value.status == 429 and exc.value.code == "TOO_MANY_FLIGHTS"
+    first.updated -= drone.SESSION_ACTIVE_S + 1                          # vol inactif : il peut être évincé
+    drone.new_session()
+    assert first.id not in drone._sessions
+
+
+def test_gps_position_rejects_corrupted_values():
+    assert drone._gps_position({1: "N", 2: (float("nan"), 0.0, 0.0), 3: "E", 4: (5.0, 0.0, 0.0)}) == (None, None)
+    assert drone._gps_position({1: "N", 2: (33.0, 0.0, 0.0), 3: "E", 4: (5.0,)}) == (None, None)
+    frame = drone.read_frame(_jpeg_with_exif(lat=95.0), height_m=61.0, yaw_deg=0.0)
+    assert frame.pose is None
+
+
+def test_read_frame_unknown_camera_uses_35mm_focal():
+    img = Image.new("RGB", (800, 600), SOIL)
+    exif = Image.Exif()
+    exif[0x0110] = "INCONNU"
+    exif.get_ifd(0x8769)[0xA405] = 24
+    gps = exif.get_ifd(0x8825)
+    gps[1], gps[2], gps[3], gps[4] = "N", (33.0, 53.0, 0.0), "W", (5.0, 25.0, 0.0)
+    buf = io.BytesIO()
+    img.save(buf, "JPEG", exif=exif)
+    frame = drone.read_frame(buf.getvalue(), height_m=60.0, yaw_deg=0.0)
+    assert frame.camera is None and abs(frame.gsd_m - 60.0 * 36 / (24 * 800)) < 1e-9
+
+
+def _replay_events(monkeypatch, tmp_path, process):
+    import asyncio
+
+    from app.live import replay
+    good, bad = tmp_path / "a.jpg", tmp_path / "b.jpg"
+    good.write_bytes(_jpeg_with_exif())
+    bad.write_bytes(b"pas une image")
+    monkeypatch.setattr(replay, "demo_photos", lambda: [bad, good])
+    monkeypatch.setattr(drone, "process_frame", process)
+
+    async def collect():
+        return [e async for e in replay.replay(object(), None)]
+    return asyncio.run(collect())
+
+
+def test_replay_skips_unreadable_photo(monkeypatch, tmp_path):
+    fake = {"detectionMs": 5, "count": 0, "boxes": [], "georeferenced": False}
+    events = _replay_events(monkeypatch, tmp_path, lambda model, frame, session: dict(fake))
+    assert [e["type"] for e in events] == ["start", "skipped", "frame", "done"]
+    assert events[-1]["frames"] == 1 and events[-1]["skipped"] == 1
+
+
+def test_replay_always_ends_with_an_event(monkeypatch, tmp_path):
+    def boom(model, frame, session):
+        raise RuntimeError("panne")
+    events = _replay_events(monkeypatch, tmp_path, boom)
+    assert events[-1]["type"] == "error" and events[-1]["code"] == "REPLAY_FAILED"
+
+
 # --------------------------------------------------------------------------- API
 @pytest.fixture()
 def client(tmp_path, monkeypatch):
@@ -323,3 +577,34 @@ def test_api_drone_frame_incompatible_resolution(client):
 def test_api_drone_frame_empty_body(client):
     r = client.post("/live/drone/frames", content=b"")
     assert r.status_code == 400
+
+
+def test_parcel_tree_on_block_seam_is_kept_once(fake_satellite):
+    """Un arbre sur la frontière de deux blocs, vu avec un centre décalé de quelques pixels par chaque fenêtre
+    (vers le bas depuis le bloc du haut, vers le haut depuis celui du bas), est compté une fois, pas zéro ni deux."""
+    import asyncio
+    from app.live import sat_yolo
+
+    def count(shift):
+        def biased(rgb, gsd):
+            h, w = rgb.shape[:2]
+            crowns = parcel.opencv_detector(rgb, gsd)
+            for cr in crowns:
+                cr["cy"] += shift if cr["cy"] > h / 2 else -shift
+                cr["cx"] += shift if cr["cx"] > w / 2 else -shift
+                cr["score"] = 0.9
+            return crowns
+
+        model = sat_yolo.SatYolo(session=None, threshold=0.5, tile=500, size=1024)
+        original = parcel.detector_for
+        parcel.detector_for = lambda m: (biased, "test")
+        try:
+            events = asyncio.run(_events(_square(400.0), model))
+        finally:
+            parcel.detector_for = original
+        return next(e for e in events if e["type"] == "done")["summary"]["trees"]
+
+    # sans la tolérance de frontière : 4 356 arbres au lieu de 4 489 (une rangée perdue le long de chaque frontière) ;
+    # avec : au plus quelques doublons aux coins où quatre blocs se touchent (décalage exagéré dans les deux axes)
+    reference, shifted = count(0.0), count(2.5)
+    assert abs(shifted - reference) <= 3, (shifted, reference)
