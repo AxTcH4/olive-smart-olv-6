@@ -1,0 +1,154 @@
+{
+  "nom": "couronnes_sat_yolo11n",
+  "variante": "tout",
+  "description": "YOLO11n (pré-entraîné COCO) affiné sur des tuiles de 500 px à 0,5 m/px : OAM-TCD, Bengaluru WV3, arbres hyperarides et OQDS 2019",
+  "seuil_score": 0.14,
+  "sha256": "2623b02323038f80f0f800d6d741bf073d7d5b006a7ef3975b5b010fbac1281e",
+  "tuile_px": 500,
+  "entree_px": 1024,
+  "gsd_m": 0.5,
+  "gsd_utilisable_m": [
+    0.3,
+    0.7
+  ],
+  "validation": {
+    "oamtcd": {
+      "seuil": 0.14,
+      "precision": 0.644,
+      "rappel": 0.543,
+      "f1": 0.589,
+      "arbres": 18240,
+      "detections": 15393
+    },
+    "bengaluru": {
+      "seuil": 0.14,
+      "precision": 0.68,
+      "rappel": 0.727,
+      "f1": 0.703,
+      "arbres": 2302,
+      "detections": 2463
+    },
+    "hyperaride": {
+      "seuil": 0.14,
+      "precision": 0.642,
+      "rappel": 0.669,
+      "f1": 0.655,
+      "arbres": 1336,
+      "detections": 1392
+    },
+    "oqds2019": {
+      "seuil": 0.14,
+      "precision": 0.592,
+      "rappel": 0.538,
+      "f1": 0.563,
+      "arbres": 8835,
+      "detections": 8035
+    },
+    "f1_moyen": 0.627
+  },
+  "test": {
+    "oamtcd": {
+      "seuil": 0.14,
+      "precision": 0.656,
+      "rappel": 0.601,
+      "f1": 0.627,
+      "arbres": 13515,
+      "detections": 12397
+    },
+    "bengaluru": {
+      "seuil": 0.14,
+      "precision": 0.615,
+      "rappel": 0.649,
+      "f1": 0.632,
+      "arbres": 2987,
+      "detections": 3149
+    },
+    "hyperaride": {
+      "seuil": 0.14,
+      "precision": 0.683,
+      "rappel": 0.694,
+      "f1": 0.688,
+      "arbres": 1849,
+      "detections": 1881
+    },
+    "oqds2019": {
+      "seuil": 0.14,
+      "precision": 0.603,
+      "rappel": 0.532,
+      "f1": 0.565,
+      "arbres": 8492,
+      "detections": 7481
+    },
+    "f1_moyen": 0.628
+  },
+  "reference_opencv_test": {
+    "oamtcd": {
+      "seuil": 0.5,
+      "precision": 0.039,
+      "rappel": 0.183,
+      "f1": 0.065,
+      "arbres": 13515,
+      "detections": 62702
+    },
+    "bengaluru": {
+      "seuil": 0.5,
+      "precision": 0.167,
+      "rappel": 0.246,
+      "f1": 0.199,
+      "arbres": 2987,
+      "detections": 4411
+    },
+    "hyperaride": {
+      "seuil": 0.5,
+      "precision": 0.074,
+      "rappel": 0.697,
+      "f1": 0.134,
+      "arbres": 1849,
+      "detections": 17446
+    },
+    "oqds2019": {
+      "seuil": 0.5,
+      "precision": 0.393,
+      "rappel": 0.535,
+      "f1": 0.453,
+      "arbres": 8492,
+      "detections": 11567
+    },
+    "f1_moyen": 0.213
+  },
+  "mesure": "arbre retrouvé si une détection est à moins de 2,5 m (appariement un pour un)",
+  "choix": "variante et seuil choisis sur la Validation seulement (F1 moyen des quatre sources)",
+  "sources": {
+    "OAM-TCD": "Veitch-Michaelis et al. 2024, CC BY 4.0",
+    "Bengaluru WV3": "Zenodo 15233073, CC BY 4.0",
+    "Arbres hyperarides": "Zenodo 24361887, CC BY 4.0",
+    "OQDS": "Data in Brief 2025, CC BY 4.0"
+  },
+  "licence_poids": "dérivés d'Ultralytics YOLO11 (AGPL-3.0)",
+  "test_independant_meknes": {
+    "description": "Verger de Meknès (aucune image de Meknès à l'entraînement), image Esri WorldView-3 du 23/06/2025, référence : arbres du vol drone du 27/04/2021",
+    "zone_ha": 3.89,
+    "mesure_locale": {
+      "precision": 0.855,
+      "recall": 0.535,
+      "f1": 0.658,
+      "countRatioMedian": 0.595
+    },
+    "mesure_globale": {
+      "precision": 0.489,
+      "recall": 0.305,
+      "f1": 0.375
+    },
+    "opencv_mesure_locale": {
+      "precision": 0.797,
+      "recall": 0.434,
+      "f1": 0.562
+    },
+    "limites": [
+      "Photo drone d'avril 2021, image satellite de juin 2025 : des arbres ont pu changer entre les deux.",
+      "La référence est elle-même une détection (YOLO11n, F1 0,82 sur le test OliveTreeCrownsDb).",
+      "Un seul verger, un seul vol : ce n'est pas une mesure générale.",
+      "La carte des arbres drone est déformée (dérive du GPS et de l'altitude) : un seul décalage global ne superpose pas tout le verger, d'où la mesure locale (localAlignment), qui juge la présence et non la position exacte."
+    ]
+  }
+}

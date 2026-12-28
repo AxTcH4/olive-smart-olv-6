@@ -32,6 +32,16 @@ export const treeCondition: Labels<TreeCondition> = {
   MORT: { label: "Mort", tone: "critical" },
 };
 
+/** Visible state of a tree found by the live detection (visual indices, not a diagnosis). */
+export const liveTreeState: Labels<"VIGOROUS" | "WATCH" | "WEAK" | "UNKNOWN" | "MISSING" | "PENDING"> = {
+  VIGOROUS: { label: "Vigoureux", tone: "good" },
+  WATCH: { label: "À surveiller", tone: "warn" },
+  WEAK: { label: "Clairsemé", tone: "bad" },
+  MISSING: { label: "Emplacement vide", tone: "critical" },
+  UNKNOWN: { label: "Non évalué", tone: "neutral" },
+  PENDING: { label: "En cours", tone: "info" },
+};
+
 export const treeStatus: Labels<TreeStatus> = {
   TRACKED: { label: "Suivi", tone: "good" },
   UNRESOLVED: { label: "Non résolu", tone: "warn" },

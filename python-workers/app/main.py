@@ -2,6 +2,7 @@
 
   - Image Processing Worker  : POST /processing/jobs/{jobId}
   - Change Detection Worker  : POST /change-detection/jobs
+  - Détection en direct      : POST /live/parcel-detection (carte satellite), /live/drone/** (drone ou vidéo)
 
 Ce ne sont pas des microservices métier : ils sont appelés par change-analysis-service, qui orchestre l'analyse.
 Observabilité : GET /metrics (Prometheus) et traces OpenTelemetry (voir common/telemetry.py).
@@ -20,6 +21,8 @@ from .common import telemetry
 from .common.api_response import register_error_handlers, success
 from .image_processing import yolo_crowns
 from .image_processing.router import router as processing_router
+from .live import sat_yolo
+from .live.router import router as live_router
 
 log = logging.getLogger("olivesmart.workers")
 
@@ -29,6 +32,8 @@ async def lifespan(app: FastAPI):
     # Un modèle qui ne se charge pas ne bloque pas le démarrage : ses routes répondent 503 MODEL_UNAVAILABLE.
     app.state.yolo = _load("YOLO11n", lambda: yolo_crowns.load_model(config.THREADS))
     app.state.siamese = _load("Siamese v2", lambda: siamese.load_model(config.THREADS))
+    # détecteur satellite de la détection en direct (facultatif : OpenCV sinon)
+    app.state.sat_yolo = _load("YOLO11n satellite", lambda: sat_yolo.load_model(config.THREADS))
     yield
 
 
@@ -45,9 +50,11 @@ register_error_handlers(app)
 telemetry.setup(app)
 app.include_router(processing_router)
 app.include_router(change_detection_router)
+app.include_router(live_router)
 
 
 @app.get("/health")
 def health(request: Request):
-    models = {"yolo11n": request.app.state.yolo is not None, "siamese_v2": request.app.state.siamese is not None}
+    models = {"yolo11n": request.app.state.yolo is not None, "siamese_v2": request.app.state.siamese is not None,
+              "yolo11n_satellite": getattr(request.app.state, "sat_yolo", None) is not None}
     return success("Workers démarrés.", {"status": "UP", "models": models})

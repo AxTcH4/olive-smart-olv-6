@@ -71,6 +71,30 @@ Réponse `data` : `{jobId, modelVersion, threshold, indicators[], skipped[], com
 
 Le worker ne classe pas les arbres en niveaux de risque : c'est le rôle de `decline-risk-service` (RiskRuleEngine).
 
+### Détection en direct (`/live/**`, via la Gateway `/api/live/**`)
+
+Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit pendant le calcul.
+
+| Route | Entrée | Événements ou réponse |
+|---|---|---|
+| `POST /live/parcel-detection` | `{"geometry": Polygon GeoJSON}` dessiné sur la carte | `start`, `imagery`, `trees` (par bloc de 250 m), `done`, `metadata`, `error` |
+| `POST /live/drone/flights` | — | `{flightId}` : les images suivantes sont fusionnées dans ce vol |
+| `POST /live/drone/frames?flightId&lat&lon&heightM&yawDeg&gsdCm` | octets JPEG/PNG (photo de drone ou image d'une vidéo) | couronnes, emprise au sol, arbres du vol |
+| `POST /live/drone/demo` | `{"maxFrames"?}` | rejoue un vol réel enregistré (`OLIVESMART_DRONE_DEMO_DIR`) : `start`, `frame`, `done` |
+
+- **Image satellite** : tuiles Esri World Imagery au zoom 18 (environ 0,5 m/px), mises en cache sur disque. Ce n'est
+  pas une image du jour : `imagery.metadata` (ou l'événement `metadata`, si le service d'Esri répond plus tard)
+  donne la date de prise de vue, le capteur et la précision de position annoncés par Esri.
+- **Arbres** : détecteur YOLO11n satellite (`couronnes_sat_yolo11n.onnx`) s'il est présent, méthode OpenCV sinon ;
+  une détection sans végétation (indice ExG sous le seuil d'Otsu de la parcelle) est écartée.
+- **États**, relatifs aux autres arbres de la même parcelle (au moins 10 arbres) : `VIGOROUS`, `WATCH` (couronne plus
+  petite de 25 % que la médiane, ou nettement moins verte), `WEAK` (plus petite de 50 %, ou très peu verte). Ce sont
+  des indices visibles pour prioriser une inspection, pas un diagnostic de maladie.
+- **Emplacements vides** (`MISSING`) : point de la grille de plantation sans arbre, encadré par des arbres de la même
+  rangée. Signalés seulement si la plantation est régulière (au moins 60 % des arbres ont leurs voisins attendus).
+- **Drone** : pose lue dans l'EXIF/XMP DJI (GPS, hauteur, cap, caméra) ; image remise à 1,7 cm/px ; chaque image est
+  recalée sur les arbres déjà vus (dérive GPS) puis fusionnée (même arbre à moins de 2,5 m).
+
 ### Codes d'erreur
 
 | HTTP | Code | Cas |
@@ -80,7 +104,9 @@ Le worker ne classe pas les arbres en niveaux de risque : c'est le rôle de `dec
 | 404 | `IMAGE_NOT_FOUND` | Fichier absent |
 | 409 | `PROCESSING_NOT_DONE` | Change Detection appelé avant Image Processing pour ce job |
 | 422 | `INCOMPATIBLE_RESOLUTION`, `INCOMPATIBLE_BANDS`, `INCOMPATIBLE_RADIOMETRY`, `IMAGE_NOT_GEOREFERENCED`, `PARCEL_OUTSIDE_IMAGE`, `TREES_OUTSIDE_IMAGE` | Image inutilisable par les modèles |
-| 502 / 503 | `COPERNICUS_UNAVAILABLE`, `COPERNICUS_CREDENTIALS_MISSING`, `MODEL_UNAVAILABLE` | Dépendance indisponible |
+| 422 (direct) | `INVALID_GEOMETRY`, `PARCEL_TOO_LARGE`, `SATELLITE_NO_DATA` | Parcelle invalide, de plus de 100 ha, ou sans image détaillée |
+| 404 (direct) | `FLIGHT_NOT_FOUND` | Vol inconnu ou expiré (1 h) |
+| 502 / 503 | `COPERNICUS_UNAVAILABLE`, `COPERNICUS_CREDENTIALS_MISSING`, `MODEL_UNAVAILABLE`, `SATELLITE_UNAVAILABLE`, `DEMO_FLIGHT_UNAVAILABLE` | Dépendance indisponible |
 
 ## Modèles (`models/`)
 
@@ -89,6 +115,13 @@ Le worker ne classe pas les arbres en niveaux de risque : c'est le rôle de `dec
 | `siamese_v2_seed0..4.onnx` + `siamese_v2.json` | Siamese CNN v2, ensemble de 5 graines | WorldView-2 RGB 8 bits, 0,5 m (OQDS, Pouilles) | Scores identiques à l'étude DL sur le Test OQDS (écart max 1,5e-7) |
 | `couronnes_yolo11n.onnx` + `couronnes_yolo11n.json` | YOLO11n, détection de couronnes | Images drone ≈ 1,7 cm/px | Test OliveTreeCrownsDb : F1 0,82, mAP50 0,84 |
 | — (`opencv_crowns.py`) | Méthode OpenCV (différence de gaussiennes) | Satellite 0,3-0,7 m | Test OQDS : précision 0,45, rappel 0,53, F1 0,48 |
+| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,63 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,66 (OpenCV 0,56) |
+
+Le détecteur satellite est entraîné sur des jeux publics où **tous** les arbres sont étiquetés (OAM-TCD, Bengaluru
+WorldView-3, arbres hyperarides, CC BY 4.0) et sur OQDS 2019, ramenés à 0,5 m/px. OQDS seul ne suffit pas : ses points
+ne couvrent qu'environ la moitié des couronnes visibles, et ceux de 2020-2021 ne tombent plus sur les couronnes.
+Le modèle et son seuil sont choisis sur la Validation ; le verger de Meknès, absent de l'entraînement, sert de test
+indépendant avec les arbres du vol drone comme référence (`couronnes_sat_yolo11n.json`, `test_independant_meknes`).
 
 `siamese_v2.json` contient la normalisation, le seuil (0,7185, F1 maximal en Validation) et les garde-fous G1-G5,
 exportés du checkpoint d'entraînement : le worker n'a pas besoin de PyTorch. Chaque fichier ONNX est vérifié par son
@@ -137,6 +170,8 @@ set OLIVESMART_IMAGE_ROOTS=D:\archive_images
 | `OTEL_TRACES_ENDPOINT` | (vide) | Export des traces, par ex. `http://localhost:4318/v1/traces` (Tempo) |
 | `TRACING_SAMPLING_PROBABILITY` | `0.1` | Part des traces gardées ; une trace déjà échantillonnée en amont reste gardée |
 | `OLIVESMART_LOG_LEVEL` | `INFO` | Niveau des logs `olivesmart` |
+| `OLIVESMART_SAT_TILE_URL` | Esri World Imagery | Modèle d'URL des tuiles satellite (`{z}/{y}/{x}`) |
+| `OLIVESMART_DRONE_DEMO_DIR` | (vide) | Dossier de photos DJI rejouées par `/live/drone/demo` |
 
 Documentation interactive : `http://localhost:8000/docs`.
 
@@ -151,6 +186,9 @@ Les trois installations ajoutent pytest. `pip install .` (sans `[test]`) ne l'in
 
 - `tests/test_api.py` : flux complet sur des images synthétiques, refus d'une image à 10 m, chemin interdit, requête
   invalide, ordre des appels.
+- `tests/test_live.py` : détection en direct sans réseau (tuiles simulées) : conversions Web Mercator, projection
+  d'une photo de drone, états, grille de plantation et emplacements vides, flux d'une parcelle, lecture EXIF, fusion
+  et recalage d'un vol, routes `/live/**`.
 - `tests/test_telemetry.py` : `/metrics` au format Prometheus, trace de change-analysis-service reprise
   (`traceparent`).
 - `tests/test_siamese_reference.py` : vérifie que les scores du worker sont ceux de l'étude sur le Test OQDS. Il
@@ -166,7 +204,9 @@ app/
 ├── common/                  enveloppe ApiResponse, DTO communs, lecture des GeoTIFF, stockage par job,
 │                            telemetry.py (traces, /metrics, logs)
 ├── image_processing/        imagery.py (archive locale, Copernicus), opencv_crowns.py, yolo_crowns.py, service, router
-└── change_detection/        siamese.py (modèle et garde-fous), service, router
+├── change_detection/        siamese.py (modèle et garde-fous), service, router
+└── live/                    détection en direct : geo.py, tiles.py, parcel.py, tree_state.py, sat_yolo.py,
+                             drone.py, replay.py, router.py
 models/                      ONNX et fiches JSON
 tests/
 ```

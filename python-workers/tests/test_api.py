@@ -57,7 +57,9 @@ def acquisition(path, day):
 
 def test_health(client):
     body = client.get("/health").json()
-    assert body["success"] and body["data"]["models"] == {"yolo11n": True, "siamese_v2": True}
+    models = body["data"]["models"]
+    assert body["success"] and models["yolo11n"] and models["siamese_v2"]
+    assert "yolo11n_satellite" in models          # facultatif : la détection en direct retombe sur OpenCV sans lui
 
 
 def test_pipeline_complet(client, tmp_path):
