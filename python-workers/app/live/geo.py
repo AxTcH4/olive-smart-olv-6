@@ -58,6 +58,11 @@ class Camera:
 # Caméras connues, identifiées par le modèle EXIF (fiches techniques DJI).
 # FC6310* : Phantom 4 Pro / Pro V2.0 / RTK (capteur 1", 13,2 mm de large ; focale 8,8 mm).
 # L1D-20c : Mavic 2 Pro (capteur 1", 13,2 mm ; focale 10,26 mm). L2D-20c : Mavic 3 (4/3, 17,3 mm ; focale 12,29 mm).
+# Contrôle (29/12/2026) : DJI donne 28 mm en équivalent 35 mm pour le Mavic 2 Pro et 24 mm pour le Mavic 3 ;
+# 10,26 mm x 2,73 (facteur d'un capteur 1" de 13,2 x 8,8 mm) = 28 mm et 12,29 mm x 2,0 (4/3, 17,3 x 13 mm) = 24,6 mm.
+# 10,26 mm figure dans une table publiée (J. Imaging 2020, 6, 30) ; 12,29 mm est la focale EXIF relevée
+# par DPReview sur le Mavic 3 Pro, dont la caméra principale est la même 4/3 que celle du Mavic 3 (Hasselblad).
+# Une caméra absente de cette table passe par la focale équivalente 35 mm de l'EXIF (drone_gsd_m_35mm).
 CAMERAS = {
     "FC6310": Camera(13.2, 8.8),
     "FC6310R": Camera(13.2, 8.8),

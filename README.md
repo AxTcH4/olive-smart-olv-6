@@ -256,6 +256,10 @@ Démarrer d'abord MySQL, puis Eureka, les services métier et la passerelle, enf
 
 Le fichier `ifra/docker-compose.yaml` décrit aussi une pile Docker Compose des services Java (voir l'en-tête du fichier). Nous ne
 l'avons pas revalidée avec les derniers jars : le démarrage ci-dessus est celui que nous avons exécuté.
+Elle contient le service `workers` (image construite depuis `python-workers/Dockerfile`, modèles ONNX inclus, port 8000).
+La passerelle de cette pile l'appelle par défaut (`WORKERS_URL=http://workers:8000`). Pour garder des workers lancés sur la
+machine hôte, mettre `WORKERS_URL=http://host.docker.internal:8000` dans `ifra/.env`. Pour les workers seuls :
+`docker compose -f ifra/docker-compose.yaml up -d --build workers`.
 
 **Créer un compte** : l'interface n'a pas de page d'inscription, le compte se crée par l'API.
 
