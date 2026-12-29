@@ -164,9 +164,9 @@ def lattice(xy: np.ndarray) -> tuple[np.ndarray, np.ndarray] | None:
 
 
 # Réglages des emplacements vides. Les règles de géométrie (grille locale, voisins sur la rangée et les rangées
-# voisines, bord) sont fixées a priori ; les deux seuils d'image (GAP_WEAK_VETO, GAP_SOIL_MIN) sont choisis sur les
-# blocs « val » d'OQDS (Pouilles, image WorldView-2 2021, sol nu vérifié par le NDVI) et mesurés une fois sur les
-# blocs « test » : scripts/validation_lacunes_oqds.py du projet Deep Learning.
+# voisines, bord, GAP_CLEAR = demi-maille) sont fixées a priori ; les deux seuils d'image (GAP_WEAK_VETO,
+# GAP_SOIL_MIN) sont choisis sur les blocs « val » d'OQDS (Pouilles, image WorldView-2 2021, sol nu vérifié par le
+# NDVI) et mesurés sur les blocs « test » : scripts/validation_lacunes_oqds.py du projet Deep Learning.
 GAP_CELL_M = 40.0          # grille locale : une estimation de la maille par case de 40 m...
 GAP_RADIUS_M = 45.0        # ... à partir des arbres à moins de 45 m du centre de la case
 GAP_MIN_TREES = 20
@@ -178,6 +178,11 @@ GAP_RING_MIN = 0.375       # au moins 3 des 8 nœuds voisins occupés
 GAP_EDGE_M = 0.0           # distance minimale au bord de la parcelle ou de l'image (en plus d'une demi-maille)
 GAP_WEAK_VETO = 0.3        # une détection faible à moins de 0,3 fois la distance entre arbres : arbre peut-être là
 GAP_SOIL_MIN = 0.7         # aspect du sol au nœud (0 = sombre comme une couronne, 1 = clair comme le sol)
+GAP_CLEAR = 0.5            # aucun arbre détecté à moins d'une demi-distance entre arbres du nœud final : un arbre
+                           # aussi proche appartient forcément à ce nœud (centre de couronne décalé), il n'est pas absent
+# Variantes essayées sur « val » pour gagner du rappel et non retenues (désactivées) :
+GAP_AXIAL_MIN = 0          # nœuds voisins directs (p +/- v1, p +/- v2) occupés, sur 4
+GAP_SUPPORT_WEAK = False   # les détections faibles comptent comme arbres voisins (pas au nœud lui-même)
 
 
 def _has_tree(xy: np.ndarray, points: np.ndarray, tol) -> np.ndarray:
@@ -236,6 +241,9 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
       - au moins GAP_RING_MIN des 8 nœuds voisins occupés (exclut routes, cours et bords de bloc) ;
       - `inside(p)` (dans la parcelle et couvert par l'image), à plus d'une demi-maille + GAP_EDGE_M du bord
         (`edge_distance(p)`, en m) ;
+      - aucun arbre détecté à moins de GAP_CLEAR fois la distance entre arbres du nœud final (après fusion des
+        propositions : le nœud prédit hérite du décalage des centres de couronnes ; un arbre plus proche du nœud que la
+        moitié de la maille ne peut être que l'arbre de ce nœud, décalé) ;
       - aucune détection faible à moins de GAP_WEAK_VETO fois la distance entre arbres ;
       - `look(p)` (aspect du sol, 0 à 1) >= GAP_SOIL_MIN.
     Confiance (0 à 1) : moyenne de l'aspect du sol et de l'éloignement de la détection faible la plus proche
@@ -243,6 +251,7 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
     sol nu (NDVI) ; la part de voisins occupés et la régularité ne l'étaient pas et restent de simples règles.
     """
     weak_xy = np.zeros((0, 2)) if weak_xy is None else np.asarray(weak_xy, float).reshape(-1, 2)
+    support = np.vstack([xy, weak_xy]) if GAP_SUPPORT_WEAK and len(weak_xy) else xy
     cells = local_lattices(xy)
     regular = [c for c in cells if c["regular"]]
     n_reg = sum(len(c["members"]) for c in regular)
@@ -259,12 +268,12 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
         for v, w in ((v1, v2), (-v1, v2), (v2, v1), (-v2, v1)):
             tol = GAP_EMPTY_TOL * np.linalg.norm(v)
             p = t + v
-            ok = ~_has_tree(xy, p, tol) & _has_tree(xy, t + 2 * v, tol)
+            ok = ~_has_tree(xy, p, tol) & _has_tree(support, t + 2 * v, tol)
             if not ok.any():
                 continue
             p = p[ok]
             wt = 0.3 * np.linalg.norm(w)
-            side = _has_tree(xy, p + w, wt).astype(int) + _has_tree(xy, p - w, wt)
+            side = _has_tree(support, p + w, wt).astype(int) + _has_tree(support, p - w, wt)
             p = p[side >= GAP_SIDE_MIN]
             cands.extend((q, c) for q in p)
     gaps: list[dict] = []
@@ -288,13 +297,20 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
         if edge is not None and edge < half + GAP_EDGE_M:
             continue
         spacing = min(np.linalg.norm(v1), np.linalg.norm(v2))
+        tree_d = float(np.linalg.norm(xy - p, axis=1).min()) if len(xy) else None
+        if tree_d is not None and tree_d < GAP_CLEAR * spacing:
+            continue
         weak_d = float(np.linalg.norm(weak_xy - p, axis=1).min()) if len(weak_xy) else None
         if weak_d is not None and weak_d < GAP_WEAK_VETO * spacing:
             continue
         ring = np.array([p + a * v1 + b * v2 for a in (-1, 0, 1) for b in (-1, 0, 1) if a or b])
         tol = 0.35 * min(np.linalg.norm(v1), np.linalg.norm(v2))
-        ring_frac = float(_has_tree(xy, ring, tol).mean())
+        occupied = _has_tree(support, ring, tol)
+        ring_frac = float(occupied.mean())
         if ring_frac < GAP_RING_MIN:
+            continue
+        axial = int(occupied[[1, 3, 4, 6]].sum())            # (a, b) = (-1, 0), (0, -1), (0, 1), (1, 0)
+        if axial < GAP_AXIAL_MIN:
             continue
         soil = float(look(p)) if look is not None else None
         if soil is not None and soil < GAP_SOIL_MIN:
@@ -303,8 +319,9 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
         parts = [far] + ([soil] if soil is not None else [])
         out.append({"xy": p, "confidence": round(float(np.mean(parts)), 2), "ring": round(ring_frac, 2),
                     "regularity": round(c["regularity"], 2), "soil": None if soil is None else round(soil, 2),
-                    "support": g["_n"], "edgeM": None if edge is None else round(edge - half, 1),
-                    "weakM": None if weak_d is None else round(weak_d, 1), "spacingM": round(float(spacing), 2)})
+                    "support": g["_n"], "axial": axial, "edgeM": None if edge is None else round(edge - half, 1),
+                    "weakM": None if weak_d is None else round(weak_d, 1),
+                    "treeM": None if tree_d is None else round(tree_d, 1), "spacingM": round(float(spacing), 2)})
     return out, info
 
 

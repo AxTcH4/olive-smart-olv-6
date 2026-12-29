@@ -309,6 +309,8 @@ export interface DisappearedTree {
   nearestDetectionAfterM: number | null;
   presenceBefore: number | null;
   presenceAfter: number | null;
+  /** Probabilité de disparition du Siamese v2 (null quand la décision vient des règles de contraste). */
+  changeProbability?: number | null;
 }
 
 export interface ComparisonSummary {
@@ -329,6 +331,10 @@ export interface ComparisonSummary {
   matchToleranceM: number;
   shiftM: { east: number; north: number };
   alignmentAmbiguous: boolean;
+  /** Qui a tranché : le Siamese v2, ou les règles de contraste (Siamese absent, OpenCV ou recalage ambigu). */
+  decision?: "siamese" | "rules";
+  /** Seuil de probabilité au-delà duquel le Siamese déclare un arbre disparu. */
+  changeThreshold?: number | null;
 }
 
 export type ComparisonEvent =
@@ -365,7 +371,7 @@ export type ComparisonEvent =
       toVerify: DisappearedTree[];
       warnings: string[];
       summary: ComparisonSummary;
-      timings: { detectionMs: number; totalMs: number };
+      timings: { detectionMs: number; decisionMs?: number; totalMs: number };
       detector: string;
     }
   | { type: "error"; code: string; message: string };

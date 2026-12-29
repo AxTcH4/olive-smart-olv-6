@@ -8,6 +8,7 @@ import asyncio
 import json
 import math
 
+import cv2
 import httpx
 import numpy as np
 import pytest
@@ -206,8 +207,8 @@ def test_estimate_shift_recovers_known_offset_despite_grid():
     b = _scene(127120, 104813, 127123, 104816, offset=SHIFT_PX)
     valid = np.ones(a.shape[:2], bool)
     gsd = geo.ground_resolution_m(LAT, Z)
-    pa, _, _ = compare.detect_all(a, valid, gsd, None)
-    pb, _, _ = compare.detect_all(b, valid, gsd, None)
+    pa = compare.detect_all(a, valid, gsd, None)[0]
+    pb = compare.detect_all(b, valid, gsd, None)[0]
     s = compare.estimate_shift(a, b, valid, pa, pb, gsd)
     assert abs(s["dx"] - SHIFT_PX[0]) < 0.6 and abs(s["dy"] - SHIFT_PX[1]) < 0.6
     assert s["matchRate"] > 0.9
@@ -357,3 +358,148 @@ def test_metadata_falls_back_to_coarser_layer(tmp_path, monkeypatch):
 def test_api_parcel_comparison_validates_dates(client, fake_wayback):
     r = client.post("/live/parcel-comparison", json={"geometry": _square(), "dates": ["2023", "hier"]})
     assert r.status_code in (400, 422)
+
+
+# --------------------------------------------------------------------------- décision par le Siamese v2
+class _FakeSession:
+    """Remplace un modèle ONNX du Siamese : logit élevé quand le centre du patch récent est plus clair que celui du
+    patch ancien (couronne remplacée par du sol), très négatif sinon."""
+
+    def run(self, _, feeds):
+        a, b = feeds["patch_2019"], feeds["patch_2021"]
+        c = slice(13, 19)
+        diff = b[:, :, c, c].mean((1, 2, 3)) - a[:, :, c, c].mean((1, 2, 3))
+        return [(8 * diff - 4).reshape(-1, 1).astype(np.float32)]
+
+
+def _fake_siamese():
+    from app.change_detection import siamese
+    card = json.loads(siamese.CARD.read_text(encoding="utf-8"))
+    mean = np.array(card["normalisation"]["mean"], np.float32).reshape(1, 3, 1, 1)
+    std = np.array(card["normalisation"]["std"], np.float32).reshape(1, 3, 1, 1)
+    return siamese.SiameseModel([_FakeSession()], mean, std, card)
+
+
+def _crown_detector(rgb, gsd):
+    """Faux détecteur « YOLO » : les disques couleur couronne de la scène dessinée, score 0,9."""
+    m = (np.abs(rgb.astype(int) - CROWN).max(2) < 12).astype(np.uint8)
+    n, _, stats, cent = cv2.connectedComponentsWithStats(m)
+    out = []
+    for k in range(1, n):
+        if stats[k, cv2.CC_STAT_AREA] < 20:
+            continue
+        x, y = cent[k]
+        out.append({"cx": x, "cy": y, "contour": np.array([[x - 4, y - 4], [x + 4, y - 4], [x + 4, y + 4],
+                                                           [x - 4, y + 4]], float), "area_px": 50.0, "score": 0.9})
+    return out
+
+
+@pytest.fixture()
+def fake_yolo(monkeypatch):
+    from types import SimpleNamespace
+    from app.live import parcel
+    model = SimpleNamespace(threshold=0.5, name="faux YOLO")
+    monkeypatch.setattr(parcel, "detector_for", lambda m: (_crown_detector, "faux YOLO"))
+    return model
+
+
+def test_siamese_decides_removed_trees(fake_wayback, fake_yolo, monkeypatch):
+    monkeypatch.setattr(compare, "SIAMESE_DECISION", True)
+    events = asyncio.run(_collect(compare.compare_parcel(_square(), fake_yolo, siamese=_fake_siamese())))
+    done = events[-1]
+    assert done["type"] == "done", done
+    assert done["summary"]["decision"] == "siamese" and done["summary"]["changeThreshold"] == pytest.approx(0.7185, abs=1e-3)
+    assert len(done["disappeared"]) == len(REMOVED) and done["toVerify"] == []
+    assert all(d["changeProbability"] > 0.9 for d in done["disappeared"])
+    for i, j in REMOVED:
+        lon, lat = geo.global_px_to_lonlat(12 * i + 6, 12 * j + 6, Z)
+        assert min(geo.metres_between(lon, lat, d["lonBefore"], d["latBefore"]) for d in done["disappeared"]) < 1.5
+
+
+def test_siamese_off_by_default_rules_decide(fake_wayback, fake_yolo):
+    """Le Siamese ne transfère pas aux tuiles Esri (mesures dans compare.py) : chargé, il ne décide pas par défaut."""
+    assert compare.SIAMESE_DECISION is False
+    done = asyncio.run(_collect(compare.compare_parcel(_square(), fake_yolo, siamese=_fake_siamese())))[-1]
+    assert done["summary"]["decision"] == "rules" and len(done["disappeared"]) == len(REMOVED)
+    assert all(d["changeProbability"] is None for d in done["disappeared"] + done["toVerify"])
+
+
+def test_without_siamese_rules_decide_and_probability_is_null(fake_wayback):
+    done = _events(_square())[-1]
+    assert done["summary"]["decision"] == "rules" and done["summary"]["changeThreshold"] is None
+    assert all(d["changeProbability"] is None for d in done["disappeared"] + done["toVerify"])
+
+
+async def _collect(gen):
+    return [e async for e in gen]
+
+
+def _decide_inputs():
+    tx = (127121, 104813, 127124, 104816)
+    a = _scene(*tx)
+    b = _scene(*tx, removed=REMOVED)
+    h, w = a.shape[:2]
+    ones = np.ones((h, w), bool)
+    cx, cy = int(CX - tx[0] * 256), int(CY - tx[1] * 256)        # les trois arbres retirés sont près du centre
+    parcel_mask = np.zeros((h, w), bool)
+    parcel_mask[cy - 150:cy + 150, cx - 150:cx + 150] = True
+    gsd = geo.ground_resolution_m(LAT, Z)
+    det_a = compare.detect_all(a, ones, gsd, None)
+    det_b = compare.detect_all(b, ones, gsd, None)
+    # pas de détection faible : seules les couronnes comptent
+    det_a = (det_a[0], np.full(len(det_a[0]), 0.9), np.zeros((0, 2)), np.zeros(0))
+    det_b = (det_b[0], np.full(len(det_b[0]), 0.9), np.zeros((0, 2)), np.zeros(0))
+    shift = {"dx": 0.0, "dy": 0.0, "ambiguous": False}
+    return a, b, ones, ones, np.zeros((h, w), bool), parcel_mask, det_a, det_b, shift, gsd
+
+
+def test_siamese_probability_bands(monkeypatch):
+    """Probabilité >= seuil : disparu ; entre SIAMESE_VERIFY et le seuil : à vérifier ; en dessous : présent."""
+    from types import SimpleNamespace
+    args = _decide_inputs()
+    probs = iter([0.95, 0.6, 0.2])
+
+    def fake_prob(siamese, img_a, img_b, pts_a, pts_b, gsd):
+        n = len(pts_a)
+        p = np.array([next(probs, 0.0) for _ in range(n)])
+        return p, np.zeros(n), np.zeros(n)
+
+    monkeypatch.setattr(compare, "siamese_probability", fake_prob)
+    monkeypatch.setattr(compare, "SIAMESE_DECISION", True)
+    model = SimpleNamespace(threshold=0.5)
+    r = compare.decide(*args, model, _fake_siamese())
+    todo = r["examined"] & ~r["matched"]
+    assert r["decision"] == "siamese" and todo.sum() == 3          # les trois arbres retirés, rien d'autre
+    order = np.flatnonzero(todo)
+    assert r["gone"][order[0]] and r["doubt"][order[1]] and r["present"][order[2]]
+    assert np.isnan(r["probability"][r["matched"]]).all()          # un arbre retrouvé n'est pas soumis au modèle
+
+
+def test_siamese_guards_fall_back(monkeypatch):
+    """G2 hors plage : aucun disparu affirmé ; recalage ambigu : règles d'origine (aucun disparu)."""
+    from types import SimpleNamespace
+    args = list(_decide_inputs())
+    monkeypatch.setattr(compare, "siamese_probability",
+                        lambda s, a, b, pa, pb, g: (np.full(len(pa), 0.99), np.zeros(len(pa)), np.full(len(pa), 80.0)))
+    monkeypatch.setattr(compare, "SIAMESE_DECISION", True)
+    model = SimpleNamespace(threshold=0.5)
+    r = compare.decide(*args, model, _fake_siamese())
+    assert r["decision"] == "siamese" and not r["gone"].any() and r["doubt"].sum() == 3 and r["warnings"]
+    args[8] = {"dx": 0.0, "dy": 0.0, "ambiguous": True}
+    r = compare.decide(*args, model, _fake_siamese())
+    assert r["decision"] == "rules" and not r["gone"].any() and r["changeThreshold"] is None
+
+
+def test_siamese_patches_resampled_to_half_metre():
+    """Image à 0,25 m : ramenée à 0,5 m avant le découpage du patch de 32 px (16 m)."""
+    from app.change_detection import siamese
+    m = _fake_siamese()
+    img = np.zeros((400, 400, 3), np.uint8)
+    img[190:210, 190:210] = 255                                  # carré de 5 m au centre
+    p = siamese.patches_at(m, img, np.array([[200.0, 200.0]]), 0.25)
+    assert p.shape == (1, 3, 32, 32)
+    lit = p[0, 0] > 128
+    assert 80 <= lit.sum() <= 120                               # 10 x 10 px à 0,5 m
+    assert lit[16, 16] and not lit[0, 0]
+    same = siamese.patches_at(m, img, np.array([[200.0, 200.0]]), 0.5)
+    assert (same[0, 0] > 128).sum() == 400                      # déjà à 0,5 m : pas de rééchantillonnage

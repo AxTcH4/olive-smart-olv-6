@@ -153,6 +153,15 @@ def test_weak_detection_vetoes_gap_and_lowers_confidence():
     assert 0 <= mid[0]["confidence"] < far[0]["confidence"] <= 1
 
 
+def test_displaced_crown_is_not_a_gap():
+    """Arbre détecté à 2,2 m de son nœud (maille de 5 x 6 m) : centre de couronne décalé, pas un emplacement vide."""
+    xy, u, v = _grid(removed={(5, 4)})
+    hole = 5 * u + 4 * v
+    assert len(tree_state.find_gaps(xy, lambda p: True)[0]) == 1
+    shifted = np.vstack([xy, hole + 2.2 * u / np.linalg.norm(u)])
+    assert tree_state.find_gaps(shifted, lambda p: True)[0] == []
+
+
 def _orchard_image(holes=(), dark_holes=(), n=12, step=12, gsd=0.5):
     """Image d'une grille de couronnes sombres sur sol clair ; renvoie l'image et les arbres (m, y vers le nord)."""
     h = w = n * step

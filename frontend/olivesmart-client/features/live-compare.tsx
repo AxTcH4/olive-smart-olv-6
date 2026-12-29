@@ -330,7 +330,10 @@ function ResultCard({ result }: { result: Done }) {
           Seuls les arbres vus sur l’image ancienne peuvent être déclarés
           disparus ; le détecteur en voit moins sur les images anciennes ou
           d’hiver. Une disparition est une priorité d’inspection, à confirmer
-          sur le terrain. Détecteur : {result.detector}.
+          sur le terrain. Détecteur : {result.detector}.{" "}
+          {s.decision === "siamese"
+            ? `Décision : Siamese CNN v2 (disparu si probabilité ≥ ${formatNumber(s.changeThreshold ?? 0)}), validé sur WorldView-2 0,5 m (Pouilles).`
+            : "Décision : règles de contraste."}
         </p>
       </CardContent>
     </Card>
@@ -346,13 +349,21 @@ function ChangeList({
   selected: string | null;
   onSelect: (id: string) => void;
 }) {
+  const withProbability = rows.some((r) => r.changeProbability != null);
   return (
     <Card>
       <CardHeader>
         <CardTitle className="text-base">Arbres à inspecter</CardTitle>
       </CardHeader>
       <CardContent className="max-h-[420px] overflow-y-auto">
-        <DataTable head={["Arbre", "Statut", "Détection la plus proche après"]}>
+        <DataTable
+          head={[
+            "Arbre",
+            "Statut",
+            "Détection la plus proche après",
+            ...(withProbability ? ["Probabilité"] : []),
+          ]}
+        >
           {rows.map((r) => (
             <tr
               key={r.id}
@@ -374,6 +385,13 @@ function ChangeList({
                   ? "aucune"
                   : `${formatNumber(r.nearestDetectionAfterM)} m`}
               </td>
+              {withProbability && (
+                <td className="tabular-nums">
+                  {r.changeProbability == null
+                    ? "—"
+                    : formatNumber(r.changeProbability)}
+                </td>
+              )}
             </tr>
           ))}
         </DataTable>

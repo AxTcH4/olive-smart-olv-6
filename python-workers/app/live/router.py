@@ -66,7 +66,8 @@ async def parcel_comparison(body: ParcelComparisonRequest, request: Request):
 
     Sans versions ni dates : la plus ancienne et la plus récente des images disponibles."""
     model = getattr(request.app.state, "sat_yolo", None)
-    events = compare.compare_parcel(body.geometry, model, body.versions, body.dates)
+    events = compare.compare_parcel(body.geometry, model, body.versions, body.dates,
+                                    siamese=getattr(request.app.state, "siamese", None))
     return StreamingResponse(_ndjson(events), media_type=NDJSON,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

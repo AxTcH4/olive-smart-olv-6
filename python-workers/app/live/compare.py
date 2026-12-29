@@ -33,6 +33,8 @@ from starlette.concurrency import run_in_threadpool
 
 from .. import config
 from ..common.api_response import WorkerError
+from ..change_detection import siamese as siamese_v2
+from ..change_detection.siamese import SiameseModel
 from . import geo, parcel, sat_yolo, tree_state, wayback
 
 MARGIN_M = 30            # marge de contexte autour de la parcelle (recalage et arbres proches du bord)
@@ -48,22 +50,33 @@ WEAK_VETO_CONF = 0.10    # détection YOLO faible qui suffit à douter d'une abs
 ASSERT_WITH_OPENCV = False   # sans le modèle YOLO, aucune absence n'est affirmée (voir plus bas)
 MIN_PRESENT_NEIGHBOURS = 2   # un disparu doit avoir au moins 2 voisins encore présents (arbre manquant dans un verger)
 AMBIGUOUS_VOTES = 0.85   # second pic de recalage à plus de 85 % du premier : recalage ambigu
+# Décision par le Siamese CNN v2 : désactivée. Mesurée (scripts validation_comparaison_*oqds.py du projet DL) :
+#   - sur les images WorldView-2 d'OQDS (domaine d'entraînement), Test : disparus vrais 16 -> 82, sur des arbres
+#     toujours là 218 -> 77 ; le modèle n'a d'intérêt que là ;
+#   - sur les tuiles Esri Wayback (le cas réel de cette route), aux Pouilles avec la vérité OQDS comme à Meknès sur 20
+#     arbres effacés : probabilité médiane < 0,01 pour les arbres disparus, aucun retrouvé (les règles en trouvent à
+#     Meknès). Autre rendu radiométrique (images plus sombres et moins contrastées) : le modèle ne transfère pas.
+# Le code reste pour une imagerie du domaine d'OQDS ; SIAMESE_DECISION = True l'active (Siamese chargé + YOLO).
+SIAMESE_DECISION = False
+CANDIDATE_CONF = 0.05    # candidats : arbres anciens retenus et détections faibles jusqu'à ce score (Validation OQDS)
+SIAMESE_VERIFY = 0.5063  # probabilité entre ce seuil (bas de la bande G3 du modèle) et le seuil du modèle : à vérifier
 
 log = logging.getLogger("olivesmart.live")
 
 
 # --------------------------------------------------------------------------- détection sur une mosaïque
-def detect_all(rgb: np.ndarray, mask: np.ndarray, gsd: float, model: sat_yolo.SatYolo | None
-               ) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Couronnes de la zone `mask` : (positions px des arbres retenus, leurs scores, positions px des détections faibles).
+def detect_all(rgb: np.ndarray, mask: np.ndarray, gsd: float, model: sat_yolo.SatYolo | None,
+               weak_min: float = 0.10) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Couronnes de la zone `mask` : (positions px des arbres retenus, leurs scores, positions px des détections
+    faibles, leurs scores).
 
-    Même découpage en blocs que parcel.py. Faible : score YOLO entre WEAK_VETO_CONF et le seuil du modèle, ou tache
+    Même découpage en blocs que parcel.py. Faible : score YOLO entre `weak_min` et le seuil du modèle, ou tache
     sombre non verte pour OpenCV."""
     detector, _ = parcel.detector_for(model)
     veg_thr = tree_state.vegetation_threshold(rgb, mask)
     H, W = mask.shape
     step = parcel.BLOCK_TILES * geo.TILE_SIZE
-    strong, scores, weak = [], [], []
+    strong, scores, weak, weak_scores = [], [], [], []
     for r in range(0, H, step):
         for c in range(0, W, step):
             if not mask[r:r + step, c:c + step].any():
@@ -84,10 +97,11 @@ def detect_all(rgb: np.ndarray, mask: np.ndarray, gsd: float, model: sat_yolo.Sa
                 if ok:
                     strong.append((gx, gy))
                     scores.append(float(cr["score"]))
-                elif model is None or cr["score"] >= WEAK_VETO_CONF:
+                elif model is None or cr["score"] >= weak_min:
                     weak.append((gx, gy))
+                    weak_scores.append(float(cr["score"]))
     as_xy = lambda p: np.array(p, float).reshape(-1, 2)  # noqa: E731
-    return as_xy(strong), np.array(scores, float), as_xy(weak)
+    return as_xy(strong), np.array(scores, float), as_xy(weak), np.array(weak_scores, float)
 
 
 # --------------------------------------------------------------------------- recalage
@@ -207,6 +221,129 @@ def crown_presence(rgb: np.ndarray, pts: np.ndarray, trees: np.ndarray, area: np
     return out
 
 
+# --------------------------------------------------------------------------- décision par arbre
+def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray,
+                        pts_b: np.ndarray, gsd: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Siamese CNN v2 sur les patches de 16 m centrés sur l'arbre (date ancienne en pts_a, date récente en pts_b,
+    c'est-à-dire après recalage) : probabilité de disparition (moyenne des 5 graines), part de pixels sans image
+    (garde-fou G1) et écart de luminosité (garde-fou G2). Prétraitement et score : ceux de change_detection."""
+    p0 = siamese_v2.patches_at(siamese, img_a, pts_a, gsd)
+    p1 = siamese_v2.patches_at(siamese, img_b, pts_b, gsd)
+    return (siamese_v2.score(siamese, p0, p1), siamese_v2.black_fraction(p0, p1),
+            siamese_v2.luminance_change(p0, p1))
+
+
+def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.ndarray, same: np.ndarray,
+           in_parcel: np.ndarray, det_a: tuple, det_b: tuple, shift: dict, gsd: float,
+           model: sat_yolo.SatYolo | None, siamese: SiameseModel | None = None) -> dict:
+    """Statut de chaque arbre de l'image ancienne : disparu, à vérifier ou présent.
+
+    det_a, det_b : sorties de detect_all. Si SIAMESE_DECISION, avec le Siamese v2 et YOLO, un arbre ancien sans détection
+    retenue à sa place dans l'image récente est jugé par le Siamese : probabilité >= seuil du modèle -> disparu,
+    entre SIAMESE_VERIFY et le seuil -> à vérifier, en dessous -> présent. Sinon (Siamese absent, méthode OpenCV ou
+    recalage ambigu) : règles de contraste d'origine."""
+    pa, sa, wa, wsa = det_a
+    pb, _, wb, wsb = det_b
+    veto_b = wb if model is None else wb[wsb >= WEAK_VETO_CONF]
+    sxy = np.array([shift["dx"], shift["dy"]])
+    warnings: list[str] = []
+    # arbres anciens examinés : dans la parcelle, loin des bords non couverts, sur des tuiles qui ont changé
+    edge = int(math.ceil(EDGE_M / gsd))
+    kernel = np.ones((2 * edge + 1, 2 * edge + 1), np.uint8)
+    ok_a = cv2.erode((cov_a & ~same).astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    ok_b = cv2.erode(cov_b.astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0) > 0
+    tol = MATCH_M / gsd
+    spacing = 6.0 / gsd                                 # écartement habituel d'un verger, faute de mieux
+    if len(pa) >= 20:                                   # rangées serrées : tolérance sous la demi-distance
+        nn, _ = _nearest_other(pa)
+        spacing = float(np.median(nn))
+        tol = min(tol, 0.45 * spacing)
+
+    use_siamese = SIAMESE_DECISION and siamese is not None and model is not None and not shift["ambiguous"]
+    cand, cs = pa, sa
+    if use_siamese and CANDIDATE_CONF < model.threshold and len(wa):
+        # candidats supplémentaires : détections faibles de la date ancienne (le Siamese trie ensuite), sauf celles
+        # posées sur une couronne déjà retenue ; entre deux détections faibles voisines, la meilleure
+        keep = (wsa >= CANDIDATE_CONF) & (_nearest(wa, pa)[0] > tol)
+        ex, es = wa[keep], wsa[keep]
+        chosen: list[int] = []
+        for i in np.argsort(-es):
+            if all(np.linalg.norm(ex[i] - ex[j]) > tol for j in chosen):
+                chosen.append(int(i))
+        cand, cs = np.vstack([pa, ex[chosen]]), np.concatenate([sa, es[chosen]])
+
+    inside = _in(in_parcel, cand)
+    moved = cand + sxy
+    examined = inside & _in(ok_a, cand) & _in(ok_b, moved)
+    d_strong, _ = _nearest(moved, pb)
+    d_weak, _ = _nearest(moved, veto_b)
+    area_a, area_b = in_parcel & cov_a, in_parcel & cov_b
+    ratio = crown_presence(img_b, moved, pb[_in(in_parcel, pb)], area_b, gsd)
+    # même mesure sur l'image ancienne : l'arbre doit y être une vraie couronne sombre (pas une fausse détection)
+    ratio_a = crown_presence(img_a, cand, pa[_in(in_parcel, pa)], area_a, gsd)
+    matched = examined & (d_strong <= tol)            # arbre bien détecté au même endroit à la date récente
+    prob = np.full(len(cand), np.nan)
+    twin = np.zeros(len(cand), bool)
+
+    def drop_twins(gone: np.ndarray) -> np.ndarray:
+        """Deux détections anciennes pour une même couronne : un seul disparu (le meilleur score)."""
+        out = np.zeros(len(cand), bool)
+        for i in np.flatnonzero(gone):
+            twins = np.flatnonzero(gone & (np.linalg.norm(cand - cand[i], axis=1) <= tol))
+            out[i] = len(twins) > 1 and cs[i] < cs[twins].max()
+        return out
+
+    if use_siamese:
+        card = siamese.card
+        todo = examined & ~matched
+        black = np.zeros(len(cand))
+        if todo.any():
+            prob[todo], black[todo], dlum = siamese_probability(siamese, img_a, img_b, cand[todo], moved[todo], gsd)
+        g1 = todo & (black > card["G1_noir_max"])     # patch en partie hors image : pas de décision du modèle
+        gone = todo & ~g1 & (prob >= siamese.threshold)
+        twin = drop_twins(gone)
+        gone &= ~twin
+        doubt = todo & ~gone & ~twin & (g1 | (prob >= SIAMESE_VERIFY))
+        lo, hi = card["G2_dlum_bloc"]
+        if todo.any() and not lo <= float(np.median(dlum)) <= hi:
+            # écart de luminosité entre les dates hors de la plage vue sur OQDS : modèle hors de son domaine
+            doubt |= gone
+            gone[:] = False
+            warnings.append("Écart de luminosité entre les deux images hors de la plage de validation du Siamese "
+                            "(garde-fou G2) : les disparitions sont toutes à vérifier.")
+        present = todo & ~gone & ~doubt & ~twin
+        decision = "siamese"
+    else:
+        no_detection = examined & (d_strong > tol) & (d_weak > tol)
+        gone = no_detection & (ratio < ABSENT_CONTRAST) & (ratio_a >= PRESENT_BEFORE)
+        # arbre manquant dans un verger encore là : au moins deux voisins anciens retrouvés dans l'image récente
+        # (sinon parcelle arrachée, champ ou fausse détection ancienne : à vérifier, pas affirmé)
+        for i in np.flatnonzero(gone):
+            d = np.linalg.norm(cand - cand[i], axis=1)
+            if ((d > 0) & (d <= 2.2 * spacing) & matched).sum() < MIN_PRESENT_NEIGHBOURS:
+                gone[i] = False
+        twin = drop_twins(gone)
+        gone &= ~twin
+        if shift["ambiguous"]:                          # recalage incertain : aucun disparu affirmé
+            gone[:] = False
+            warnings.append("Recalage ambigu entre les deux images : les absences sont toutes à vérifier.")
+        if model is None and not ASSERT_WITH_OPENCV:
+            # méthode OpenCV (précision 0,45 sur OQDS) : des taches de champ passent pour des arbres ; sur les
+            # images de Meknès, tous ses « disparus » vérifiés à l'œil étaient des champs. Absences à vérifier.
+            gone[:] = False
+            warnings.append("Détecteur YOLO absent (méthode OpenCV) : les absences sont signalées à vérifier, "
+                            "aucun arbre n'est déclaré disparu.")
+        # pas de détection retenue mais couronne nettement visible à sa place : arbre présent manqué par le détecteur
+        present = examined & (d_strong > tol) & (ratio >= PRESENT_CONTRAST)
+        doubt = examined & (d_strong > tol) & ~gone & ~present & ~twin   # détection faible seule, tache pâle
+        decision = "rules"
+    return {"points": cand, "scores": cs, "moved": moved, "inside": inside, "examined": examined,
+            "matched": matched, "gone": gone, "doubt": doubt, "present": present, "probability": prob,
+            "dStrong": d_strong, "dWeak": d_weak, "presenceAfter": ratio, "presenceBefore": ratio_a,
+            "okBefore": ok_a, "okAfter": ok_b, "tol": tol, "warnings": warnings, "decision": decision,
+            "changeThreshold": round(siamese.threshold, 4) if use_siamese else None}
+
+
 # --------------------------------------------------------------------------- flux de comparaison
 def _version_info(v: dict) -> dict:
     return {k: v.get(k) for k in ("releaseNum", "releaseDate", "captureDate", "sensor", "provider",
@@ -214,7 +351,7 @@ def _version_info(v: dict) -> dict:
 
 
 async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, versions: list[int] | None = None,
-                         dates: list[str] | None = None) -> AsyncIterator[dict]:
+                         dates: list[str] | None = None, siamese: SiameseModel | None = None) -> AsyncIterator[dict]:
     t_start = time.perf_counter()
     _, detector_name = parcel.detector_for(model)
     try:
@@ -264,92 +401,53 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * m + 1, 2 * m + 1))).astype(bool)
         t0 = time.perf_counter()
         found = {}
+        weak_min = min(WEAK_VETO_CONF, CANDIDATE_CONF) if SIAMESE_DECISION and siamese and model else WEAK_VETO_CONF
         for role, (img, cov, _) in images.items():
-            found[role] = await run_in_threadpool(detect_all, img, context & cov, gsd, model)
+            found[role] = await run_in_threadpool(detect_all, img, context & cov, gsd, model, weak_min)
             yield {"type": "trees", "role": role, "count": int((_in(in_parcel, found[role][0])).sum())}
         detect_ms = round((time.perf_counter() - t0) * 1000)
 
-        (pa, sa, wa), (pb, sb, wb) = found["before"], found["after"]
+        pa, pb = found["before"][0], found["after"][0]
         valid = cov_a & cov_b & ~same
         shift = await run_in_threadpool(estimate_shift, img_a, img_b, valid, pa, pb, gsd)
-        sxy = np.array([shift["dx"], shift["dy"]])
         yield {"type": "alignment", "shiftM": {"east": round(shift["dx"] * gsd, 2), "north": round(-shift["dy"] * gsd, 2)},
                "method": shift["method"], "imageCorrelation": shift["imageCorrelation"],
                "matchedTrees": shift["matchedTrees"], "matchRate": shift["matchRate"], "ambiguous": shift["ambiguous"]}
-
-        # arbres anciens examinés : dans la parcelle, loin des bords non couverts, sur des tuiles qui ont changé
-        edge = int(math.ceil(EDGE_M / gsd))
-        kernel = np.ones((2 * edge + 1, 2 * edge + 1), np.uint8)
-        ok_a = cv2.erode((cov_a & ~same).astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
-        ok_b = cv2.erode(cov_b.astype(np.uint8), kernel, borderType=cv2.BORDER_CONSTANT, borderValue=0)
-        inside = _in(in_parcel, pa)
-        moved = pa + sxy
-        examined = inside & _in(ok_a.astype(bool), pa) & _in(ok_b.astype(bool), moved)
-        tol = MATCH_M / gsd
-        spacing = 6.0 / gsd                                 # écartement habituel d'un verger, faute de mieux
-        if len(pa) >= 20:                                   # rangées serrées : tolérance sous la demi-distance
-            nn, _ = _nearest_other(pa)
-            spacing = float(np.median(nn))
-            tol = min(tol, 0.45 * spacing)
-        d_strong, _ = _nearest(moved, pb)
-        d_weak, _ = _nearest(moved, wb)
-        area_a, area_b = in_parcel & cov_a, in_parcel & cov_b
-        ratio = crown_presence(img_b, moved, pb[_in(in_parcel, pb)], area_b, gsd)
-        matched = examined & (d_strong <= tol)
-        # même mesure sur l'image ancienne : l'arbre doit y être une vraie couronne sombre (pas une fausse détection)
-        ratio_a = crown_presence(img_a, pa, pa[inside], area_a, gsd)
-        no_detection = examined & (d_strong > tol) & (d_weak > tol)
-        gone = no_detection & (ratio < ABSENT_CONTRAST) & (ratio_a >= PRESENT_BEFORE)
-        # arbre manquant dans un verger encore là : au moins deux voisins anciens retrouvés dans l'image récente
-        # (sinon parcelle arrachée, champ ou fausse détection ancienne : à vérifier, pas affirmé)
-        for i in np.flatnonzero(gone):
-            d = np.linalg.norm(pa - pa[i], axis=1)
-            if ((d > 0) & (d <= 2.2 * spacing) & matched).sum() < MIN_PRESENT_NEIGHBOURS:
-                gone[i] = False
-        # deux détections anciennes pour une même couronne : un seul disparu (le meilleur score)
-        twin = np.zeros(len(pa), bool)
-        for i in np.flatnonzero(gone):
-            twins = np.flatnonzero(gone & (np.linalg.norm(pa - pa[i], axis=1) <= tol))
-            twin[i] = len(twins) > 1 and sa[i] < sa[twins].max()
-        gone &= ~twin
-        if shift["ambiguous"]:                              # recalage incertain : aucun disparu affirmé
-            gone[:] = False
-        if model is None and not ASSERT_WITH_OPENCV:
-            # méthode OpenCV (précision 0,45 sur OQDS) : des taches de champ passent pour des arbres ; sur les
-            # images de Meknès, tous ses « disparus » vérifiés à l'œil étaient des champs. Absences à vérifier.
-            gone[:] = False
-        # pas de détection retenue mais couronne nettement visible à sa place : arbre présent manqué par le détecteur
-        seen_in_image = examined & (d_strong > tol) & (ratio >= PRESENT_CONTRAST)
-        doubt = examined & (d_strong > tol) & ~gone & ~seen_in_image & ~twin   # détection faible seule, tache pâle
+        t0 = time.perf_counter()
+        r = await run_in_threadpool(decide, img_a, img_b, cov_a, cov_b, same, in_parcel, found["before"],
+                                    found["after"], shift, gsd, model, siamese)
+        decision_ms = round((time.perf_counter() - t0) * 1000)
+        cand, cs, moved, prob = r["points"], r["scores"], r["moved"], r["probability"]
+        d_strong, d_weak, ratio, ratio_a = r["dStrong"], r["dWeak"], r["presenceAfter"], r["presenceBefore"]
 
         def item(i: int, status: str, n: int) -> dict:
-            la, oa = geo.global_px_to_lonlat(pa[i, 0] + ox, pa[i, 1] + oy, z)
+            la, oa = geo.global_px_to_lonlat(cand[i, 0] + ox, cand[i, 1] + oy, z)
             lb, ob = geo.global_px_to_lonlat(moved[i, 0] + ox, moved[i, 1] + oy, z)
+            near = min(d_strong[i], d_weak[i])
             return {"id": f"{'D' if status == 'DISAPPEARED' else 'V'}{n:04d}", "status": status,
                     "lat": round(float(ob), 7), "lon": round(float(lb), 7),
                     "latBefore": round(float(oa), 7), "lonBefore": round(float(la), 7),
-                    "scoreBefore": round(float(sa[i]), 3),
-                    "nearestDetectionAfterM": round(float(min(d_strong[i], d_weak[i]) * gsd), 2)
-                    if np.isfinite(min(d_strong[i], d_weak[i])) else None,
+                    "scoreBefore": round(float(cs[i]), 3),
+                    "nearestDetectionAfterM": round(float(near * gsd), 2) if np.isfinite(near) else None,
                     "presenceBefore": round(float(ratio_a[i]), 2) if np.isfinite(ratio_a[i]) else None,
-                    "presenceAfter": round(float(ratio[i]), 2) if np.isfinite(ratio[i]) else None}
+                    "presenceAfter": round(float(ratio[i]), 2) if np.isfinite(ratio[i]) else None,
+                    "changeProbability": round(float(prob[i]), 3) if np.isfinite(prob[i]) else None}
 
-        disappeared = [item(i, "DISAPPEARED", k) for k, i in enumerate(np.flatnonzero(gone), 1)]
-        to_verify = [item(i, "TO_VERIFY", k) for k, i in enumerate(np.flatnonzero(doubt), 1)]
+        disappeared = [item(i, "DISAPPEARED", k) for k, i in enumerate(np.flatnonzero(r["gone"]), 1)]
+        to_verify = [item(i, "TO_VERIFY", k) for k, i in enumerate(np.flatnonzero(r["doubt"]), 1)]
+        sxy = np.array([shift["dx"], shift["dy"]])
+        ok_a, ok_b = r["okBefore"], r["okAfter"]
         # arbres récents sans équivalent ancien (plantations), pour information
-        inside_b = _in(in_parcel, pb - sxy) & _in(ok_b.astype(bool), pb) & _in(ok_a.astype(bool), pb - sxy)
+        wa = found["before"][2][found["before"][3] >= WEAK_VETO_CONF] if model is not None else found["before"][2]
+        inside_b = _in(in_parcel, pb - sxy) & _in(ok_b, pb) & _in(ok_a, pb - sxy)
         d_back, _ = _nearest(pb - sxy, np.vstack([pa, wa]) if len(wa) else pa)
-        appeared = int((inside_b & (d_back > tol)).sum())
+        appeared = int((inside_b & (d_back > r["tol"])).sum())
+        examined, inside = r["examined"], r["inside"]
         n_exam = int(examined.sum())
         years = (wayback._days(after["captureDate"] or after["releaseDate"])
                  - wayback._days(before["captureDate"] or before["releaseDate"])) / 372
-        warnings = []
-        n_a, n_b = int(inside.sum()), int(_in(in_parcel, pb).sum())
-        if model is None and not ASSERT_WITH_OPENCV:
-            warnings.append("Détecteur YOLO absent (méthode OpenCV) : les absences sont signalées à vérifier, "
-                            "aucun arbre n'est déclaré disparu.")
-        if shift["ambiguous"]:
-            warnings.append("Recalage ambigu entre les deux images : les absences sont toutes à vérifier.")
+        warnings = list(r["warnings"])
+        n_a, n_b = int(_in(in_parcel, pa).sum()), int(_in(in_parcel, pb).sum())
         if min(n_a, n_b) < 0.5 * max(n_a, n_b, 1):
             warnings.append(f"Nombre d'arbres détectés très différent entre les deux dates ({n_a} contre {n_b}) : "
                             "arbres jeunes, image moins nette ou détecteur moins efficace sur l'une d'elles. "
@@ -359,14 +457,16 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                            "yearsBetween": round(years, 2),
                            "treesBefore": n_a, "treesAfter": n_b,
                            "examined": n_exam, "ignoredEdges": int((inside & ~examined).sum()),
-                           "matched": int(matched.sum()), "presentByImage": int(seen_in_image.sum()),
+                           "matched": int(r["matched"].sum()), "presentByImage": int(r["present"].sum()),
                            "disappeared": len(disappeared), "toVerify": len(to_verify), "appeared": appeared,
                            "disappearedRate": round(len(disappeared) / n_exam, 4) if n_exam else None,
                            "unchangedTilesShare": round(float(same[in_parcel].mean()), 3) if in_parcel.any() else 0.0,
-                           "matchToleranceM": round(tol * gsd, 2),
+                           "matchToleranceM": round(r["tol"] * gsd, 2),
                            "shiftM": {"east": round(shift["dx"] * gsd, 2), "north": round(-shift["dy"] * gsd, 2)},
-                           "alignmentAmbiguous": shift["ambiguous"]},
-               "timings": {"detectionMs": detect_ms, "totalMs": round((time.perf_counter() - t_start) * 1000)},
+                           "alignmentAmbiguous": shift["ambiguous"],
+                           "decision": r["decision"], "changeThreshold": r["changeThreshold"]},
+               "timings": {"detectionMs": detect_ms, "decisionMs": decision_ms,
+                           "totalMs": round((time.perf_counter() - t_start) * 1000)},
                "detector": detector_name}
     except WorkerError as exc:
         yield {"type": "error", "code": exc.code, "message": exc.message}

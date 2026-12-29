@@ -97,9 +97,14 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
   petite de 25 % que la médiane, ou nettement moins verte), `WEAK` (plus petite de 50 %, ou très peu verte). Ce sont
   des indices visibles pour prioriser une inspection, pas un diagnostic de maladie.
 - **Emplacements vides** (`MISSING`, avec `confidence`) : nœud d'une grille de plantation estimée localement (cases de
-  40 m), encadré par des arbres sur la même rangée et sur les rangées voisines, loin du bord, avec un aspect de sol nu.
-  Mesure hors Meknès (OQDS, Test, vérité par NDVI WorldView-2) : 93,5 % des emplacements signalés sont bien du sol nu,
-  mais très peu d'arbres arrachés sont retrouvés (rappel faible) : la règle s'abstient quand la plantation est irrégulière.
+  40 m), encadré par des arbres sur la même rangée et sur les rangées voisines, loin du bord, avec un aspect de sol nu,
+  et sans arbre détecté à moins d'une demi-maille (un arbre aussi proche est l'arbre du nœud, dont le centre détecté
+  est décalé). Mesure hors Meknès (OQDS, Pouilles, vérité par NDVI WorldView-2 2021, détecteur actuel) : Val 68
+  signalés, 89,7 % de sol nu ; Test (deuxième lecture, faite une fois après les choix sur Val) 53 signalés, 98,1 % de
+  sol nu. Le rappel reste très faible : 4 arbres arrachés retrouvés sur 48 en rangée, 1 sur 16 isolés (Test), 0 sur 13
+  et 0 sur 3 (Val). Les vergers OQDS ne sont presque pas plantés en grille (régularité médiane des arbres OQDS
+  eux-mêmes : 0,19) ; la règle s'y abstient, et aucune variante essayée sur Val ne fait mieux qu'un cas de plus.
+  Meknès (grille régulière, référence drone de 2021) : 3 emplacements signalés, trop peu pour conclure.
 - **Drone** : pose lue dans l'EXIF/XMP DJI (GPS, hauteur, cap, caméra) ; image remise à 1,7 cm/px ; chaque image est
   recalée sur les arbres déjà vus (similitude : translation, petite rotation et échelle ; l'échelle commune au vol corrige
   l'erreur de hauteur du drone) puis fusionnée un pour un ; un arbre doit être revu sur au moins un tiers des images qui
@@ -108,7 +113,12 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
   paires d'arbres) ; un arbre vu à la date ancienne est « disparu » seulement sans détection proche, avec un aspect de sol
   à la date récente et des voisins toujours présents ; sinon « à vérifier ». Sans YOLO, ou si le recalage est ambigu,
   tout passe en « à vérifier ». Le détecteur voit moins d'arbres sur les images anciennes ou d'hiver : beaucoup de
-  disparitions réelles peuvent être manquées.
+  disparitions réelles peuvent être manquées. `summary.decision` vaut `rules` ; `changeProbability` (par arbre) est
+  `null`. La décision par le Siamese v2 (`decision: "siamese"`, probabilité >= 0,7185 : disparu) existe mais est
+  désactivée (`compare.SIAMESE_DECISION`) : sur les images WorldView-2 d'OQDS elle améliore nettement la mesure
+  (Test : 82 disparus vrais au lieu de 16, 77 alertes sur des arbres présents au lieu de 218), mais sur les tuiles
+  Esri (Pouilles avec la vérité OQDS, Meknès avec 20 arbres effacés) le modèle ne reconnaît aucune disparition
+  (probabilité médiane < 0,01) : rendu radiométrique différent, le modèle ne transfère pas.
 
 ### Codes d'erreur
 
