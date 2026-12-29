@@ -15,6 +15,11 @@ export function setAccessTokenProvider(provider: () => string | null) {
   accessTokenProvider = provider;
 }
 
+/** Current access token, for the streaming calls of `lib/api/live.ts`. */
+export function currentAccessToken(): string | null {
+  return accessTokenProvider();
+}
+
 /**
  * Single entry point for every Gateway call. Responses use the shared
  * `ApiResponse<T>` envelope of the `api-contract` module; `data` is validated

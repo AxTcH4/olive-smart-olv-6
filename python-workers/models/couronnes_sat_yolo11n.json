@@ -1,0 +1,171 @@
+{
+  "nom": "couronnes_sat_yolo11n",
+  "variante": "tout",
+  "architecture": "YOLO11n",
+  "description": "YOLO11n (pré-entraîné COCO) affiné sur des tuiles de 500 px à 0,5 m/px : OAM-TCD, Bengaluru WV3, arbres hyperarides et OQDS 2019",
+  "nms_iou": 0.2,
+  "seuil_score": 0.12,
+  "sha256": "f9947b62928a97f2bad90d6c82d6055ecd761215f71477c629a8e2aa033ae563",
+  "tuile_px": 500,
+  "entree_px": 1024,
+  "gsd_m": 0.5,
+  "gsd_utilisable_m": [
+    0.3,
+    0.7
+  ],
+  "validation": {
+    "oamtcd": {
+      "seuil": 0.12,
+      "precision": 0.64,
+      "rappel": 0.556,
+      "f1": 0.595,
+      "arbres": 18240,
+      "detections": 15826
+    },
+    "bengaluru": {
+      "seuil": 0.12,
+      "precision": 0.724,
+      "rappel": 0.747,
+      "f1": 0.735,
+      "arbres": 2302,
+      "detections": 2373
+    },
+    "hyperaride": {
+      "seuil": 0.12,
+      "precision": 0.643,
+      "rappel": 0.678,
+      "f1": 0.66,
+      "arbres": 1336,
+      "detections": 1408
+    },
+    "oqds2019": {
+      "seuil": 0.12,
+      "precision": 0.58,
+      "rappel": 0.566,
+      "f1": 0.573,
+      "arbres": 8835,
+      "detections": 8611
+    },
+    "f1_moyen": 0.641
+  },
+  "test": {
+    "oamtcd": {
+      "seuil": 0.12,
+      "precision": 0.654,
+      "rappel": 0.613,
+      "f1": 0.633,
+      "arbres": 13515,
+      "detections": 12653
+    },
+    "bengaluru": {
+      "seuil": 0.12,
+      "precision": 0.639,
+      "rappel": 0.67,
+      "f1": 0.654,
+      "arbres": 2987,
+      "detections": 3132
+    },
+    "hyperaride": {
+      "seuil": 0.12,
+      "precision": 0.708,
+      "rappel": 0.71,
+      "f1": 0.709,
+      "arbres": 1849,
+      "detections": 1855
+    },
+    "oqds2019": {
+      "seuil": 0.12,
+      "precision": 0.593,
+      "rappel": 0.561,
+      "f1": 0.577,
+      "arbres": 8492,
+      "detections": 8035
+    },
+    "f1_moyen": 0.643
+  },
+  "reference_opencv_test": {
+    "oamtcd": {
+      "seuil": 0.5,
+      "precision": 0.039,
+      "rappel": 0.183,
+      "f1": 0.065,
+      "arbres": 13515,
+      "detections": 62702
+    },
+    "bengaluru": {
+      "seuil": 0.5,
+      "precision": 0.167,
+      "rappel": 0.246,
+      "f1": 0.199,
+      "arbres": 2987,
+      "detections": 4411
+    },
+    "hyperaride": {
+      "seuil": 0.5,
+      "precision": 0.074,
+      "rappel": 0.697,
+      "f1": 0.134,
+      "arbres": 1849,
+      "detections": 17446
+    },
+    "oqds2019": {
+      "seuil": 0.5,
+      "precision": 0.393,
+      "rappel": 0.535,
+      "f1": 0.453,
+      "arbres": 8492,
+      "detections": 11567
+    },
+    "f1_moyen": 0.213
+  },
+  "mesure": "arbre retrouvé si une détection est à moins de 2,5 m (appariement un pour un)",
+  "choix": "variante, seuil et recouvrement de la NMS choisis sur la Validation seulement (F1 moyen des quatre sources)",
+  "sources": {
+    "OAM-TCD": "Veitch-Michaelis et al. 2024, CC BY 4.0",
+    "Bengaluru WV3": "Zenodo 15233073, CC BY 4.0",
+    "Arbres hyperarides": "Zenodo 24361887, CC BY 4.0",
+    "OQDS": "Data in Brief 2025, CC BY 4.0"
+  },
+  "licence_poids": "dérivés d'Ultralytics YOLO11 (AGPL-3.0)",
+  "test_independant_meknes": {
+    "description": "Verger de Meknès (aucune image de Meknès à l'entraînement), image Esri WorldView-3 du 23/06/2025, référence : arbres du vol drone du 27/04/2021",
+    "zone_ha": 3.89,
+    "mesure_locale": {
+      "precision": 0.882,
+      "recall": 0.563,
+      "f1": 0.687,
+      "countRatioMedian": 0.63
+    },
+    "mesure_globale": {
+      "precision": 0.488,
+      "recall": 0.311,
+      "f1": 0.38
+    },
+    "opencv_mesure_locale": {
+      "precision": 0.797,
+      "recall": 0.434,
+      "f1": 0.562
+    },
+    "limites": [
+      "Photo drone d'avril 2021, image satellite de juin 2025 : des arbres ont pu changer entre les deux.",
+      "La référence est elle-même une détection (YOLO11n, F1 0,82 sur le test OliveTreeCrownsDb).",
+      "Un seul verger, un seul vol : ce n'est pas une mesure générale.",
+      "La carte des arbres drone est déformée (dérive du GPS et de l'altitude) : un seul décalage global ne superpose pas tout le verger, d'où la mesure locale (localAlignment), qui juge la présence et non la position exacte."
+    ],
+    "lacunes_mesure_locale": {
+      "reported": 16,
+      "noDroneTreeWithin2m": 1,
+      "precision": 0.062
+    },
+    "reglages": "seuil 0,12 et NMS 0,2 choisis sur la Validation ; Meknès mesuré une seule fois après ce choix",
+    "avant_nms_0_2": {
+      "mesure_locale_f1": 0.658,
+      "mesure_globale_f1": 0.375,
+      "lacunes_mesure_locale": {
+        "reported": 49,
+        "noDroneTreeWithin2m": 15,
+        "precision": 0.306
+      }
+    }
+  }
+}

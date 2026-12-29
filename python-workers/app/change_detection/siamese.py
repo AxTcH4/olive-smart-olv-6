@@ -14,6 +14,7 @@ import hashlib
 import json
 from dataclasses import dataclass
 
+import cv2
 import numpy as np
 import pandas as pd
 import rasterio
@@ -27,6 +28,9 @@ from ..common.api_response import WorkerError
 from ..common.raster import apply
 
 CARD = config.MODELS_DIR / "siamese_v2.json"
+# Variante entraînée avec une augmentation qui simule le rendu Esri World Imagery (comparaison de dates en direct) :
+# même architecture, mêmes entrées ; sa normalisation par patch est dans le graphe ONNX (carte : moyenne 0, écart 1).
+ESRI_CARD = "siamese_esri.json"
 
 DECISIONS = {
     "alerte_forte": "STRONG_ALERT",
@@ -52,9 +56,10 @@ class SiameseModel:
         return float(self.card["seuil"])
 
 
-def load_model(threads: int) -> SiameseModel:
+def load_model(threads: int, card: str | None = None) -> SiameseModel:
+    """Ensemble décrit par la carte `card` du dossier des modèles (par défaut celle du Siamese v2)."""
     import onnxruntime as ort
-    card = json.loads(CARD.read_text(encoding="utf-8"))
+    card = json.loads((CARD if card is None else config.MODELS_DIR / card).read_text(encoding="utf-8"))
     so = ort.SessionOptions()
     so.intra_op_num_threads = threads
     sessions = []
@@ -131,6 +136,33 @@ def read_aligned(path, bands, ref, win):
             return vrt.read(list(bands), window=Window(c0, r0, c1 - c0, r1 - r0))
 
 
+def patches_at(model: SiameseModel, rgb: np.ndarray, pts: np.ndarray, gsd_m: float) -> np.ndarray:
+    """Patches uint8 (n, 3, 32, 32) d'une image RGB (H, W, 3) en mémoire, centrés sur des positions (colonne, ligne)
+    en pixels. L'image est d'abord ramenée à la résolution du modèle (0,5 m) si la sienne en diffère de plus de 3 %."""
+    res = float(model.card["resolution_m"])
+    scale = gsd_m / res
+    if abs(scale - 1) >= 0.03:
+        rgb = cv2.resize(np.ascontiguousarray(rgb), None, fx=scale, fy=scale,
+                         interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+        pts = np.asarray(pts, float) * scale
+    pts = np.asarray(pts, float).reshape(-1, 2)
+    if not len(pts):
+        return np.zeros((0, 3, model.card["patch_px"], model.card["patch_px"]), np.uint8)
+    rows, cols = np.floor(pts[:, 1] + 1e-4).astype(int), np.floor(pts[:, 0] + 1e-4).astype(int)
+    return windows(np.ascontiguousarray(rgb).transpose(2, 0, 1), rows, cols, model.card["patch_px"])
+
+
+def black_fraction(p0: np.ndarray, p1: np.ndarray) -> np.ndarray:
+    """G1 : part de pixels noirs (sans image) du plus touché des deux patches."""
+    return np.maximum((p0.sum(1) == 0).mean((1, 2)), (p1.sum(1) == 0).mean((1, 2)))
+
+
+def luminance_change(p0: np.ndarray, p1: np.ndarray) -> np.ndarray:
+    """G2 : écart de luminosité moyenne (niveaux de gris 0-255) entre les deux patches, date finale moins initiale."""
+    w = np.array([0.299, 0.587, 0.114], np.float32).reshape(1, 3, 1, 1)
+    return (p1 * w).sum(1).mean((1, 2)) - (p0 * w).sum(1).mean((1, 2))
+
+
 def score(model: SiameseModel, p0: np.ndarray, p1: np.ndarray) -> np.ndarray:
     """Moyenne des sigmoïdes des 5 modèles pour des patches uint8 (n, 3, 32, 32)."""
     out = []
@@ -184,9 +216,8 @@ def compare(model: SiameseModel, before: dict, after: dict, xs: np.ndarray, ys: 
     del r0, r1
     d["score"] = score(model, p0, p1)
 
-    w = np.array([0.299, 0.587, 0.114], np.float32).reshape(1, 3, 1, 1)
-    d["dlum"] = (p1 * w).sum(1).mean((1, 2)) - (p0 * w).sum(1).mean((1, 2))
-    d["G1"] = np.maximum((p0.sum(1) == 0).mean((1, 2)), (p1.sum(1) == 0).mean((1, 2))) > card["G1_noir_max"]
+    d["dlum"] = luminance_change(p0, p1)
+    d["G1"] = black_fraction(p0, p1) > card["G1_noir_max"]
     lo, hi = card["G2_dlum_bloc"]
     med = d.groupby("bloc").dlum.median()
     d["G2"] = d.bloc.map((med < lo) | (med > hi))

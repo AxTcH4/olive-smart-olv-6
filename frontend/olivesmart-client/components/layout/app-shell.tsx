@@ -9,6 +9,7 @@ import {
   LogOut,
   Map as MapIcon,
   Menu,
+  Radar,
   ShieldAlert,
   TreeDeciduous,
   UserRound,
@@ -28,6 +29,7 @@ import { DemoBanner } from "./demo-banner";
 import { useSession } from "./session";
 
 const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean }[] = [
+  { href: "/direct", label: "Détection en direct", icon: Radar },
   { href: "/parcelles", label: "Parcelles", icon: MapIcon },
   { href: "/analyses", label: "Analyse temporelle", icon: CalendarRange },
   { href: "/arbres", label: "Suivi des arbres", icon: TreeDeciduous },
