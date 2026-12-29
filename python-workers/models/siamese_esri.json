@@ -1,0 +1,59 @@
+{
+  "nom": "siamese_esri",
+  "description": "Ensemble de 5 Siamese CNN (architecture v2, graines 0-4) entraîné sur OQDS train avec une augmentation qui simule le rendu Esri World Imagery : disparition apparente d'une couronne entre deux dates sur des tuiles Esri Wayback",
+  "domaine": "Entraîné : OQDS WorldView-2 RGB 8 bits, 0,5 m, Pouilles, 2019-2021 (blocs train). Réglé : blocs val OQDS et blocs val Wayback (GeoEye-1 26/10/2018 -> WorldView-2 07/08/2021, Pouilles)",
+  "patch_px": 32,
+  "resolution_m": 0.5,
+  "entrees_onnx": [
+    "patch_2019",
+    "patch_2021"
+  ],
+  "normalisation": {
+    "mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "dans_le_graphe": "patch",
+    "entree": "pixels 8 bits / 255"
+  },
+  "seuil": 0.40961989760398865,
+  "bande_G3": [
+    0.237433061003685,
+    0.5984652042388916
+  ],
+  "G1_noir_max": 0.2,
+  "G2_dlum_bloc": [
+    -24.991726240234378,
+    21.3184297949219
+  ],
+  "G4_taux_alerte_lot": [
+    0.01291238943766544,
+    0.07747433662599264
+  ],
+  "G5": {
+    "fenetre_px": 512,
+    "pic_min": 0.08,
+    "decalage_max_px": 1.0
+  },
+  "bloc_m": 250.0,
+  "fichiers": {
+    "siamese_esri_seed0.onnx": "425cf4368d5461b5eba4f4350cf314d2c60462d04cc57e92823a5bf525e8bc30",
+    "siamese_esri_seed1.onnx": "c32a7327f249fdf0c93d901fab609eca79a00bf95cc6f7f25a1ffc3ef9d139f4",
+    "siamese_esri_seed2.onnx": "c33f4c6b56505593db6460a3a5d83e4dd2d6b5b742003773caf7e13c6e256c47",
+    "siamese_esri_seed3.onnx": "ca3480cfce09ce2fd5380182e29cb34d8ce8054cb66c7e56845a6857cfcb9fcb",
+    "siamese_esri_seed4.onnx": "dbd406c673d12d6ac4fbd0b19e4287fefe4e7159fd6bf0a59ad62920643a743f"
+  },
+  "provenance": {
+    "script": "Project-JEE_DL/scripts/train_siamese_robuste.py",
+    "variante": "patch_aug",
+    "choix": "outputs/siamese_robuste/choix_figes.json",
+    "test": "outputs/siamese_robuste/test.json",
+    "controle_onnx": "scores PyTorch sur les paires val Wayback : voir controle_onnx.json"
+  }
+}

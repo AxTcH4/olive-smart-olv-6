@@ -332,7 +332,7 @@ function ResultCard({ result }: { result: Done }) {
           d’hiver. Une disparition est une priorité d’inspection, à confirmer
           sur le terrain. Détecteur : {result.detector}.{" "}
           {s.decision === "siamese"
-            ? `Décision : Siamese CNN v2 (disparu si probabilité ≥ ${formatNumber(s.changeThreshold ?? 0)}), validé sur WorldView-2 0,5 m (Pouilles).`
+            ? `Décision : Siamese CNN entraîné pour l’imagerie de la carte (disparu si probabilité ≥ ${formatNumber(s.changeThreshold ?? 0)}), validé sur des images d’archive des Pouilles.`
             : "Décision : règles de contraste."}
         </p>
       </CardContent>

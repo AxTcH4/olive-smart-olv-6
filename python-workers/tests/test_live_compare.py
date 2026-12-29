@@ -503,3 +503,73 @@ def test_siamese_patches_resampled_to_half_metre():
     assert lit[16, 16] and not lit[0, 0]
     same = siamese.patches_at(m, img, np.array([[200.0, 200.0]]), 0.5)
     assert (same[0, 0] > 128).sum() == 400                      # déjà à 0,5 m : pas de rééchantillonnage
+
+
+# --------------------------------------------------------------------------- Siamese entraîné pour le rendu Esri
+def _fake_esri():
+    """Faux ensemble avec la carte du modèle Esri (seuil, bande, garde-fous) ; même faux réseau que plus haut."""
+    from app.change_detection import siamese
+    card = json.loads((config.MODELS_DIR / siamese.ESRI_CARD).read_text(encoding="utf-8"))
+    v2 = _fake_siamese()
+    return siamese.SiameseModel([_FakeSession()], v2.mean, v2.std, card)
+
+
+def test_esri_card_is_separate_from_v2():
+    """Nouveau modèle sous son propre nom : la carte et les fichiers du v2 restent ceux de l'analyse de changement."""
+    from app.change_detection import siamese
+    esri = json.loads((config.MODELS_DIR / siamese.ESRI_CARD).read_text(encoding="utf-8"))
+    v2 = json.loads(siamese.CARD.read_text(encoding="utf-8"))
+    assert esri["nom"] == "siamese_esri" and v2["nom"] == "siamese_v2"
+    assert set(esri["fichiers"]).isdisjoint(v2["fichiers"]) and all(f.startswith("siamese_esri_") for f in esri["fichiers"])
+    assert v2["seuil"] == pytest.approx(0.7185, abs=1e-4) and esri["bande_G3"][0] <= esri["seuil"]
+
+
+def test_esri_siamese_decides_by_default(fake_wayback, fake_yolo):
+    """Le modèle Esri décide sans réglage (SIAMESE_DECISION reste réservé au v2), avec le seuil de sa carte."""
+    assert compare.SIAMESE_DECISION is False and compare.ESRI_DECISION is True
+    esri = _fake_esri()
+    done = asyncio.run(_collect(compare.compare_parcel(_square(), fake_yolo, siamese=esri)))[-1]
+    assert done["type"] == "done", done
+    assert done["summary"]["decision"] == "siamese"
+    assert done["summary"]["changeThreshold"] == pytest.approx(esri.threshold, abs=1e-4)
+    assert len(done["disappeared"]) == len(REMOVED) and done["toVerify"] == []
+    assert all(d["changeProbability"] > 0.9 for d in done["disappeared"])
+
+
+def test_esri_siamese_can_be_switched_off(fake_wayback, fake_yolo, monkeypatch):
+    monkeypatch.setattr(compare, "ESRI_DECISION", False)
+    done = asyncio.run(_collect(compare.compare_parcel(_square(), fake_yolo, siamese=_fake_esri())))[-1]
+    assert done["summary"]["decision"] == "rules" and done["summary"]["changeThreshold"] is None
+
+
+def test_esri_settings_come_from_its_card():
+    esri, v2 = _fake_esri(), _fake_siamese()
+    assert compare._siamese_settings(esri) == (compare.ESRI_CANDIDATE_CONF, pytest.approx(esri.card["bande_G3"][0]))
+    assert compare._siamese_settings(v2) == (compare.CANDIDATE_CONF, compare.SIAMESE_VERIFY)
+    assert not compare.siamese_decides(esri, None)                 # sans YOLO : règles
+
+
+def test_esri_verify_band(monkeypatch):
+    """Probabilité >= seuil de la carte : disparu ; entre le bas de bande et le seuil : à vérifier ; dessous : présent."""
+    from types import SimpleNamespace
+    args = _decide_inputs()
+    esri = _fake_esri()
+    lo, thr = esri.card["bande_G3"][0], esri.threshold
+    probs = iter([thr + 0.01, (lo + thr) / 2, lo - 0.01])
+    monkeypatch.setattr(compare, "siamese_probability", lambda s, a, b, pa, pb, g: (
+        np.array([next(probs, 0.0) for _ in range(len(pa))]), np.zeros(len(pa)), np.zeros(len(pa))))
+    r = compare.decide(*args, SimpleNamespace(threshold=0.5), esri)
+    order = np.flatnonzero(r["examined"] & ~r["matched"])
+    assert r["decision"] == "siamese" and len(order) == 3
+    assert r["gone"][order[0]] and r["doubt"][order[1]] and r["present"][order[2]]
+
+
+def test_api_parcel_comparison_uses_esri_siamese(client, fake_wayback, fake_yolo, monkeypatch):
+    """La route passe le modèle Esri (pas le v2) à la comparaison."""
+    monkeypatch.setattr(client.app.state, "sat_yolo", fake_yolo, raising=False)
+    monkeypatch.setattr(client.app.state, "siamese_esri", _fake_esri(), raising=False)
+    r = client.post("/live/parcel-comparison", json={"geometry": _square(), "versions": [1, 2]})
+    done = [json.loads(line) for line in r.text.splitlines() if line][-1]
+    assert done["type"] == "done", done
+    assert done["summary"]["decision"] == "siamese"
+    assert done["summary"]["changeThreshold"] == pytest.approx(_fake_esri().threshold, abs=1e-4)

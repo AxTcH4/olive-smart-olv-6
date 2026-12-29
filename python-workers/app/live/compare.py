@@ -10,6 +10,7 @@ Les deux images viennent des archives World Imagery Wayback (module wayback). É
      (même faible) à moins de MATCH_M, ni tache sombre de couronne à sa place (contraste local comparé à celui des
      arbres de la même image). S'il reste un doute (détection faible seule, ou tache pâle), il est « à vérifier ».
      Les arbres proches d'un bord non couvert et les tuiles identiques aux deux dates sont ignorés.
+     Avec le Siamese Esri chargé (et YOLO), c'est lui qui juge les arbres anciens non retrouvés (voir ESRI_DECISION).
 
 Flux d'événements (une ligne JSON par événement) :
   start     : emprise, versions comparées, résolution ;
@@ -60,6 +61,21 @@ AMBIGUOUS_VOTES = 0.85   # second pic de recalage à plus de 85 % du premier : r
 SIAMESE_DECISION = False
 CANDIDATE_CONF = 0.05    # candidats : arbres anciens retenus et détections faibles jusqu'à ce score (Validation OQDS)
 SIAMESE_VERIFY = 0.5063  # probabilité entre ce seuil (bas de la bande G3 du modèle) et le seuil du modèle : à vérifier
+# Siamese Esri (models/siamese_esri.json) : même architecture, entraîné sur OQDS train seulement avec une augmentation
+# qui simule le rendu des tuiles Esri (assombrissement, contraste, couleur par date, flou, JPEG) et une normalisation
+# par patch (scripts train_siamese_robuste.py et siamese_robuste_wayback.py du projet DL). C'est lui que la route
+# passe : il décide par défaut. Mesuré sur les tuiles Wayback 26/10/2018 -> 07/08/2021 aux Pouilles, vérité OQDS
+# recalée (réglage sur les blocs val, blocs test lus une fois) :
+#   - modèle seul aux arbres OQDS, Test : 49 arrachés reconnus sur 141, 46 alertes sur 2 870 arbres présents
+#     (Siamese v2 : 0 et 0, probabilités écrasées) ; sur les images d'OQDS il reste en dessous du v2 (PR-AUC Test
+#     0,33 contre 0,49), qui garde l'analyse de changement ;
+#   - chaîne complète, Test : 3 disparus vrais et 2 faux, 3 alertes en tout sur des arbres présents (règles : 1 et 2,
+#     18 alertes, 142 « à vérifier » sans vérité contre 30). Le goulot reste la détection : 15 des 141 arrachés
+#     seulement sont vus par YOLO à la date ancienne.
+# Candidats : les arbres retenus par YOLO seulement (détections faibles : plus de disparus vrais en Validation, mais
+# trois fois plus de disparus invérifiables). Seuils : ceux de la carte (seuil, bas de la bande G3).
+ESRI_DECISION = True
+ESRI_CANDIDATE_CONF = 1.0
 
 log = logging.getLogger("olivesmart.live")
 
@@ -224,7 +240,7 @@ def crown_presence(rgb: np.ndarray, pts: np.ndarray, trees: np.ndarray, area: np
 # --------------------------------------------------------------------------- décision par arbre
 def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray,
                         pts_b: np.ndarray, gsd: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Siamese CNN v2 sur les patches de 16 m centrés sur l'arbre (date ancienne en pts_a, date récente en pts_b,
+    """Siamese CNN (v2 ou Esri) sur les patches de 16 m centrés sur l'arbre (date ancienne en pts_a, date récente en pts_b,
     c'est-à-dire après recalage) : probabilité de disparition (moyenne des 5 graines), part de pixels sans image
     (garde-fou G1) et écart de luminosité (garde-fou G2). Prétraitement et score : ceux de change_detection."""
     p0 = siamese_v2.patches_at(siamese, img_a, pts_a, gsd)
@@ -233,15 +249,34 @@ def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndar
             siamese_v2.luminance_change(p0, p1))
 
 
+def is_esri(siamese: SiameseModel | None) -> bool:
+    return siamese is not None and siamese.card.get("nom") == "siamese_esri"
+
+
+def siamese_decides(siamese: SiameseModel | None, model: sat_yolo.SatYolo | None) -> bool:
+    """Le Siamese décide (avec YOLO) : le modèle Esri si ESRI_DECISION, le v2 seulement si SIAMESE_DECISION."""
+    if siamese is None or model is None:
+        return False
+    return ESRI_DECISION if is_esri(siamese) else SIAMESE_DECISION
+
+
+def _siamese_settings(siamese: SiameseModel) -> tuple[float, float]:
+    """(score minimal des candidats, bas de la bande « à vérifier ») propres au modèle."""
+    if is_esri(siamese):
+        return ESRI_CANDIDATE_CONF, float(siamese.card["bande_G3"][0])
+    return CANDIDATE_CONF, SIAMESE_VERIFY
+
+
 def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.ndarray, same: np.ndarray,
            in_parcel: np.ndarray, det_a: tuple, det_b: tuple, shift: dict, gsd: float,
            model: sat_yolo.SatYolo | None, siamese: SiameseModel | None = None) -> dict:
     """Statut de chaque arbre de l'image ancienne : disparu, à vérifier ou présent.
 
-    det_a, det_b : sorties de detect_all. Si SIAMESE_DECISION, avec le Siamese v2 et YOLO, un arbre ancien sans détection
-    retenue à sa place dans l'image récente est jugé par le Siamese : probabilité >= seuil du modèle -> disparu,
-    entre SIAMESE_VERIFY et le seuil -> à vérifier, en dessous -> présent. Sinon (Siamese absent, méthode OpenCV ou
-    recalage ambigu) : règles de contraste d'origine."""
+    det_a, det_b : sorties de detect_all. Si le Siamese décide (siamese_decides : modèle Esri, ou v2 avec
+    SIAMESE_DECISION) et avec YOLO, un arbre ancien sans détection retenue à sa place dans l'image récente est jugé
+    par le Siamese : probabilité >= seuil du modèle -> disparu, entre le bas de bande (_siamese_settings) et le seuil
+    -> à vérifier, en dessous -> présent. Sinon (Siamese absent, méthode OpenCV ou recalage ambigu) : règles de
+    contraste d'origine."""
     pa, sa, wa, wsa = det_a
     pb, _, wb, wsb = det_b
     veto_b = wb if model is None else wb[wsb >= WEAK_VETO_CONF]
@@ -259,12 +294,13 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
         spacing = float(np.median(nn))
         tol = min(tol, 0.45 * spacing)
 
-    use_siamese = SIAMESE_DECISION and siamese is not None and model is not None and not shift["ambiguous"]
+    use_siamese = siamese_decides(siamese, model) and not shift["ambiguous"]
     cand, cs = pa, sa
-    if use_siamese and CANDIDATE_CONF < model.threshold and len(wa):
+    cand_conf, verify = _siamese_settings(siamese) if use_siamese else (None, None)
+    if use_siamese and cand_conf < model.threshold and len(wa):
         # candidats supplémentaires : détections faibles de la date ancienne (le Siamese trie ensuite), sauf celles
         # posées sur une couronne déjà retenue ; entre deux détections faibles voisines, la meilleure
-        keep = (wsa >= CANDIDATE_CONF) & (_nearest(wa, pa)[0] > tol)
+        keep = (wsa >= cand_conf) & (_nearest(wa, pa)[0] > tol)
         ex, es = wa[keep], wsa[keep]
         chosen: list[int] = []
         for i in np.argsort(-es):
@@ -303,7 +339,7 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
         gone = todo & ~g1 & (prob >= siamese.threshold)
         twin = drop_twins(gone)
         gone &= ~twin
-        doubt = todo & ~gone & ~twin & (g1 | (prob >= SIAMESE_VERIFY))
+        doubt = todo & ~gone & ~twin & (g1 | (prob >= verify))
         lo, hi = card["G2_dlum_bloc"]
         if todo.any() and not lo <= float(np.median(dlum)) <= hi:
             # écart de luminosité entre les dates hors de la plage vue sur OQDS : modèle hors de son domaine
@@ -401,7 +437,8 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                              cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (2 * m + 1, 2 * m + 1))).astype(bool)
         t0 = time.perf_counter()
         found = {}
-        weak_min = min(WEAK_VETO_CONF, CANDIDATE_CONF) if SIAMESE_DECISION and siamese and model else WEAK_VETO_CONF
+        weak_min = min(WEAK_VETO_CONF, _siamese_settings(siamese)[0]) if siamese_decides(siamese, model) \
+            else WEAK_VETO_CONF
         for role, (img, cov, _) in images.items():
             found[role] = await run_in_threadpool(detect_all, img, context & cov, gsd, model, weak_min)
             yield {"type": "trees", "role": role, "count": int((_in(in_parcel, found[role][0])).sum())}

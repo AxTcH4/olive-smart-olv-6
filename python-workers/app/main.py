@@ -34,6 +34,8 @@ async def lifespan(app: FastAPI):
     app.state.siamese = _load("Siamese v2", lambda: siamese.load_model(config.THREADS))
     # détecteur satellite de la détection en direct (facultatif : OpenCV sinon)
     app.state.sat_yolo = _load("YOLO11n satellite", lambda: sat_yolo.load_model(config.THREADS))
+    # Siamese entraîné pour le rendu des tuiles Esri (comparaison de dates en direct ; facultatif : règles sinon)
+    app.state.siamese_esri = _load("Siamese Esri", lambda: siamese.load_model(config.THREADS, card=siamese.ESRI_CARD))
     yield
 
 
@@ -56,5 +58,6 @@ app.include_router(live_router)
 @app.get("/health")
 def health(request: Request):
     models = {"yolo11n": request.app.state.yolo is not None, "siamese_v2": request.app.state.siamese is not None,
-              "yolo11n_satellite": getattr(request.app.state, "sat_yolo", None) is not None}
+              "yolo11n_satellite": getattr(request.app.state, "sat_yolo", None) is not None,
+              "siamese_esri": getattr(request.app.state, "siamese_esri", None) is not None}
     return success("Workers démarrés.", {"status": "UP", "models": models})

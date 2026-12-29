@@ -60,6 +60,7 @@ def test_health(client):
     models = body["data"]["models"]
     assert body["success"] and models["yolo11n"] and models["siamese_v2"]
     assert "yolo11n_satellite" in models          # facultatif : la détection en direct retombe sur OpenCV sans lui
+    assert models["siamese_esri"]                # comparaison de dates en direct (facultatif : règles sans lui)
 
 
 def test_pipeline_complet(client, tmp_path):

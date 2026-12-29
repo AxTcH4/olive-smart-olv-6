@@ -64,10 +64,11 @@ class ParcelComparisonRequest(CamelModel):
 async def parcel_comparison(body: ParcelComparisonRequest, request: Request):
     """Compare deux dates sur la parcelle et envoie les arbres disparus (flux NDJSON).
 
-    Sans versions ni dates : la plus ancienne et la plus récente des images disponibles."""
+    Sans versions ni dates : la plus ancienne et la plus récente des images disponibles. Le Siamese passé est celui
+    entraîné pour le rendu Esri (le v2, du domaine WorldView-2 d'OQDS, ne transfère pas aux tuiles Wayback)."""
     model = getattr(request.app.state, "sat_yolo", None)
     events = compare.compare_parcel(body.geometry, model, body.versions, body.dates,
-                                    siamese=getattr(request.app.state, "siamese", None))
+                                    siamese=getattr(request.app.state, "siamese_esri", None))
     return StreamingResponse(_ndjson(events), media_type=NDJSON,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 

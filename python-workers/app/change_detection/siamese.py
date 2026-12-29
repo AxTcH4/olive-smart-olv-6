@@ -28,6 +28,9 @@ from ..common.api_response import WorkerError
 from ..common.raster import apply
 
 CARD = config.MODELS_DIR / "siamese_v2.json"
+# Variante entraînée avec une augmentation qui simule le rendu Esri World Imagery (comparaison de dates en direct) :
+# même architecture, mêmes entrées ; sa normalisation par patch est dans le graphe ONNX (carte : moyenne 0, écart 1).
+ESRI_CARD = "siamese_esri.json"
 
 DECISIONS = {
     "alerte_forte": "STRONG_ALERT",
@@ -53,9 +56,10 @@ class SiameseModel:
         return float(self.card["seuil"])
 
 
-def load_model(threads: int) -> SiameseModel:
+def load_model(threads: int, card: str | None = None) -> SiameseModel:
+    """Ensemble décrit par la carte `card` du dossier des modèles (par défaut celle du Siamese v2)."""
     import onnxruntime as ort
-    card = json.loads(CARD.read_text(encoding="utf-8"))
+    card = json.loads((CARD if card is None else config.MODELS_DIR / card).read_text(encoding="utf-8"))
     so = ort.SessionOptions()
     so.intra_op_num_threads = threads
     sessions = []
