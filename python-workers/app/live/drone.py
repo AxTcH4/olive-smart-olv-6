@@ -533,14 +533,19 @@ def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: Fl
     t0 = time.perf_counter()
     rgb, scale = frame.rgb, 1.0
     warning = None
+    gsd_model = None                                    # taille d'un pixel de l'image analysée
     if frame.gsd_m:
-        scale = frame.gsd_m / TARGET_GSD_M
-        if not 0.25 <= scale <= 4:
+        ratio = frame.gsd_m / TARGET_GSD_M
+        if not 0.25 <= ratio <= 4:
             raise WorkerError(422, "INCOMPATIBLE_RESOLUTION",
                               f"Résolution {frame.gsd_m * 100:.1f} cm/px : trop loin des 1,7 cm/px du modèle.")
-        if abs(scale - 1) > 0.05:
+        if abs(ratio - 1) > 0.05:
+            scale = ratio
             rgb = cv2.resize(rgb, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+            gsd_model = TARGET_GSD_M
+        else:                                           # image gardée telle quelle : ses pixels, son échelle
+            gsd_model = frame.gsd_m
     else:
         warning = ("Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
                    "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
@@ -549,7 +554,6 @@ def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: Fl
     for c in crowns:
         x1, y1, x2, y2 = c["box"]
         c["partial"] = bool(x1 <= EDGE_PX or y1 <= EDGE_PX or x2 >= ws - EDGE_PX or y2 >= hs - EDGE_PX)
-    gsd_model = TARGET_GSD_M if frame.gsd_m else None
     tree_state.crown_metrics(rgb, crowns, gsd_model or 1.0)
     detect_ms = round((time.perf_counter() - t0) * 1000)
 

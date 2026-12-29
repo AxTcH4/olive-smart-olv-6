@@ -490,6 +490,19 @@ def test_process_frame_flags_crowns_cut_by_the_edge(monkeypatch):
     assert len(cut) == 1 and cut[0]["state"] == "UNKNOWN"
 
 
+@pytest.mark.parametrize("gsd", [0.0166, 0.0174])
+def test_process_frame_near_model_scale_keeps_pixel_coordinates(monkeypatch, gsd):
+    """Image à moins de 5 % de 1,7 cm/px : non redimensionnée, donc boîtes et positions non mises à l'échelle."""
+    box = {"cx": 700.0, "cy": 500.0, "box": [650.0, 450.0, 750.0, 550.0], "score": 0.9,
+           "contour": np.array([[650, 450], [750, 450], [750, 550], [650, 550]], float), "area_px": 7854.0}
+    monkeypatch.setattr(drone, "detect_crowns", lambda model, rgb: [dict(box)])
+    frame = drone.Frame(np.full((600, 800, 3), 120, np.uint8), geo.DronePose(LAT, LON, 61.0, 0.0), None, gsd)
+    r = drone.process_frame(object(), frame, None)
+    assert r["boxes"][0]["box"] == [650.0, 450.0, 750.0, 550.0]
+    expected = drone.locate_crowns([dict(box, area_m2=1.0, greenness=0.0)], 1.0, frame.pose, gsd, 800, 600)[0]
+    assert r["trees"][0]["lat"] == expected["lat"] and r["trees"][0]["lon"] == expected["lon"]
+
+
 def test_too_many_active_flights_is_429(monkeypatch):
     monkeypatch.setattr(drone, "_sessions", {})
     monkeypatch.setattr(drone, "MAX_SESSIONS", 2)
