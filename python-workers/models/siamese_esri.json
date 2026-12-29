@@ -1,8 +1,9 @@
 {
   "nom": "siamese_esri",
-  "description": "Ensemble de 5 Siamese CNN (architecture v2, graines 0-4) entraîné sur OQDS train avec une augmentation qui simule le rendu Esri World Imagery : disparition apparente d'une couronne entre deux dates sur des tuiles Esri Wayback",
+  "version": 2,
+  "description": "Ensemble de 5 Siamese CNN (architecture v2, graines 0-4), patch de 24 m, entraîné sur les paires OQDS train recalées 2019 -> 2021 (étiquettes nettoyées au NDVI) avec une augmentation qui simule le rendu Esri World Imagery et un sol herbeux ou sec : disparition apparente d'une couronne entre deux dates sur des tuiles Esri Wayback",
   "domaine": "Entraîné : OQDS WorldView-2 RGB 8 bits, 0,5 m, Pouilles, 2019-2021 (blocs train). Réglé : blocs val OQDS et blocs val Wayback (GeoEye-1 26/10/2018 -> WorldView-2 07/08/2021, Pouilles)",
-  "patch_px": 32,
+  "patch_px": 48,
   "resolution_m": 0.5,
   "entrees_onnx": [
     "patch_2019",
@@ -22,10 +23,10 @@
     "dans_le_graphe": "patch",
     "entree": "pixels 8 bits / 255"
   },
-  "seuil": 0.40961989760398865,
+  "seuil": 0.4146932065486908,
   "bande_G3": [
-    0.237433061003685,
-    0.5984652042388916
+    0.2111644297838211,
+    0.6813392043113708
   ],
   "G1_noir_max": 0.2,
   "G2_dlum_bloc": [
@@ -43,17 +44,19 @@
   },
   "bloc_m": 250.0,
   "fichiers": {
-    "siamese_esri_seed0.onnx": "425cf4368d5461b5eba4f4350cf314d2c60462d04cc57e92823a5bf525e8bc30",
-    "siamese_esri_seed1.onnx": "c32a7327f249fdf0c93d901fab609eca79a00bf95cc6f7f25a1ffc3ef9d139f4",
-    "siamese_esri_seed2.onnx": "c33f4c6b56505593db6460a3a5d83e4dd2d6b5b742003773caf7e13c6e256c47",
-    "siamese_esri_seed3.onnx": "ca3480cfce09ce2fd5380182e29cb34d8ce8054cb66c7e56845a6857cfcb9fcb",
-    "siamese_esri_seed4.onnx": "dbd406c673d12d6ac4fbd0b19e4287fefe4e7159fd6bf0a59ad62920643a743f"
+    "siamese_esri_seed0.onnx": "9c5d72fb0b243432aa7f036bca80edca90161129fcee7d9d4e6b1880a38114b8",
+    "siamese_esri_seed1.onnx": "bfe186a040a170e7047321ed9ecd2e9028723ac1758b88280ceb3de5a3434583",
+    "siamese_esri_seed2.onnx": "811f696f9ce9bd0a6e5a03acbbc75becc42bb216e9b3d18d68a41af68890be06",
+    "siamese_esri_seed3.onnx": "af8a515834b771a442efae1acf8125645d956572dce6704c087f22adf142bef5",
+    "siamese_esri_seed4.onnx": "ec4969315682ff2c5a1e4a87b2bddcf9e1ad665f461713b3df57662aab161a80"
   },
   "provenance": {
-    "script": "Project-JEE_DL/scripts/train_siamese_robuste.py",
-    "variante": "patch_aug",
-    "choix": "outputs/siamese_robuste/choix_figes.json",
-    "test": "outputs/siamese_robuste/test.json",
-    "controle_onnx": "scores PyTorch sur les paires val Wayback : voir controle_onnx.json"
+    "script": "Project-JEE_DL/scripts/siamese_esri_recale.py",
+    "variante": "rec48_clean_herbe",
+    "choix": "outputs/siamese_robuste/recale/choix_figes.json",
+    "test": "outputs/siamese_robuste/recale/test.json",
+    "plafond": "outputs/siamese_robuste/plafond/",
+    "controle_onnx": "outputs/siamese_robuste/recale/controle_onnx.json",
+    "ancien_modele": "outputs/siamese_robuste/ancien/ (version 1, patch 32 px, seuil 0.4096)"
   }
 }

@@ -367,7 +367,8 @@ class _FakeSession:
 
     def run(self, _, feeds):
         a, b = feeds["patch_2019"], feeds["patch_2021"]
-        c = slice(13, 19)
+        n = a.shape[-1] // 2
+        c = slice(n - 3, n + 3)                   # centre du patch (13:19 en 32 px), quelle que soit sa taille
         diff = b[:, :, c, c].mean((1, 2, 3)) - a[:, :, c, c].mean((1, 2, 3))
         return [(8 * diff - 4).reshape(-1, 1).astype(np.float32)]
 

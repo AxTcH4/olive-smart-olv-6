@@ -115,19 +115,32 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
   tout passe en « à vérifier ». Le détecteur voit moins d'arbres sur les images anciennes ou d'hiver : beaucoup de
   disparitions réelles peuvent être manquées.
   **Siamese Esri** : si `siamese_esri` est chargé (et YOLO), c'est lui qui juge chaque arbre ancien non retrouvé
-  (`summary.decision` = `siamese`, `changeThreshold` = 0,4096 ; `changeProbability` par arbre) : probabilité >= 0,4096
-  disparu, entre 0,2374 et 0,4096 à vérifier, dessous présent ; sans lui, ou si le recalage est ambigu, les règles
-  ci-dessus (`decision` = `rules`, `changeProbability` = `null`). Il a été entraîné sur OQDS train seulement, avec une
-  augmentation qui simule le rendu des tuiles Esri (assombrissement, contraste, couleur différente à chaque date, flou,
-  JPEG) et une normalisation par patch. Mesure sur les tuiles Wayback 26/10/2018 -> 07/08/2021 des Pouilles, vérité
-  OQDS recalée (réglage sur les blocs val, blocs test lus une fois) :
+  (`summary.decision` = `siamese`, `changeThreshold` = 0,4147 ; `changeProbability` par arbre) : probabilité >= 0,4147
+  disparu, entre 0,2112 et 0,4147 à vérifier, dessous présent ; sans lui, ou si le recalage est ambigu, les règles
+  ci-dessus (`decision` = `rules`, `changeProbability` = `null`). Version 2 (patch de 48 px, soit 24 m) : entraîné sur
+  OQDS train seulement, sur des paires 2019 / 2021 recalées arbre par arbre (dans les rasters OQDS, l'image 2021 est
+  décalée de 6 m en médiane aux mêmes coordonnées), étiquettes d'entraînement nettoyées au NDVI, avec une augmentation
+  qui simule le rendu des tuiles Esri (assombrissement, contraste, couleur différente à chaque date, flou, JPEG) et un
+  sol herbeux ou sec, et une normalisation par patch. Mesure sur les tuiles Wayback 26/10/2018 -> 07/08/2021 des
+  Pouilles, vérité OQDS recalée (réglage sur les blocs val, blocs test lus une fois par version) :
 
-  | Blocs test Wayback | Siamese v2 | Siamese Esri |
-  |---|---|---|
-  | Modèle seul, 141 arrachés / 2 870 présents : reconnus / alertes sur présents | 0 / 0 | 49 / 46 |
-  | Chaîne complète : disparus vrais / faux, alertes sur présents (règles : 1 / 2, 18) | 0 / 0, 0 | 3 / 2, 3 |
-  | « À vérifier » sans vérité OQDS (règles : 142) | 0 | 30 |
+  | Blocs test Wayback | Siamese v2 | Siamese Esri version 1 (32 px) | Siamese Esri version 2 (actuel) |
+  |---|---|---|---|
+  | Modèle seul, 141 arrachés / 2 870 présents : reconnus / alertes sur présents | 0 / 0 | 49 / 46 | 42 / 35 |
+  | Avec la bande « à vérifier » : reconnus / alertes sur présents | — | 75 / 124 | 83 / 130 |
+  | PR-AUC / ROC-AUC | 0,395 / 0,886 | 0,375 / 0,913 | 0,403 / 0,932 |
+  | Chaîne complète : disparus vrais / faux, alertes sur présents (règles : 1 / 2, 18) | 0 / 0, 0 | 3 / 2, 3 | non remesurée |
+  | « À vérifier » sans vérité OQDS (règles : 142) | 0 | 30 | non remesurée |
 
+  Sur les blocs val, à fausses alertes égales, la version 2 reconnaît plus d'arrachés (60 contre 55 sur 123 pour
+  32 alertes sur 2 975 présents ; 70 contre 64 pour 89 alertes) ; au seuil, 55 arrachés pour 17 alertes (version 1 :
+  55 pour 32). Sur le test, son classement est un peu meilleur (PR-AUC 0,403 contre 0,375) mais, au seuil, elle
+  reconnaît moins d'arrachés (42 contre 49) pour moins d'alertes (35 contre 46).
+  Plafond : une partie des arbres « arrachés » d'OQDS ne l'est pas visiblement sur l'image Wayback 2021. Lecture à
+  l'oeil (`Project-JEE_DL/outputs/siamese_robuste/plafond/`) : couronne disparue ou réduite à une souche ou un arbre
+  sec dans 68 cas sur 123 en val et 93 sur 141 en test (lecture du test faite avant ses scores) ; 37 et 30 arbres sont
+  encore visibles en couronne, les autres incertains ou sans couronne au point dès 2018. Sur ces 93 arbres visiblement
+  disparus du test, la version 2 en reconnaît 36 au seuil et 67 avec la bande « à vérifier » (version 1 : 41 et 62).
   La chaîne reste limitée par la détection : YOLO ne voit à la date ancienne que 15 des 141 arbres arrachés du test.
   Le Siamese v2 (`compare.SIAMESE_DECISION`, désactivé) n'est pas utilisé ici : sur les tuiles Esri ses probabilités
   sont écrasées (médiane 0,013 pour les arbres arrachés du test), il classe pourtant presque aussi bien (PR-AUC 0,395).
@@ -151,7 +164,7 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | Fichier | Modèle | Domaine validé | Performances |
 |---|---|---|---|
 | `siamese_v2_seed0..4.onnx` + `siamese_v2.json` | Siamese CNN v2, ensemble de 5 graines | WorldView-2 RGB 8 bits, 0,5 m (OQDS, Pouilles) | Scores identiques à l'étude DL sur le Test OQDS (écart max 1,5e-7) |
-| `siamese_esri_seed0..4.onnx` + `siamese_esri.json` | Siamese CNN (architecture v2) entraîné pour le rendu Esri, ensemble de 5 graines ; comparaison de dates en direct | Tuiles Esri Wayback 0,5 m (Pouilles, vérité OQDS) | Blocs test Wayback : PR-AUC 0,375, ROC-AUC 0,913, 49 arrachés sur 141 au seuil (46 alertes sur 2 870). Test OQDS : PR-AUC 0,328 (v2 : 0,486) |
+| `siamese_esri_seed0..4.onnx` + `siamese_esri.json` | Siamese CNN (architecture v2, patch de 48 px) entraîné pour le rendu Esri sur des paires OQDS recalées, ensemble de 5 graines ; comparaison de dates en direct | Tuiles Esri Wayback 0,5 m (Pouilles, vérité OQDS) | Blocs test Wayback : PR-AUC 0,403, ROC-AUC 0,932, 42 arrachés sur 141 au seuil (35 alertes sur 2 870) ; version 1 (copie dans `Project-JEE_DL/outputs/siamese_robuste/ancien/`) : 0,375, 0,913, 49 (46 alertes) |
 | `couronnes_yolo11n.onnx` + `couronnes_yolo11n.json` | YOLO11n, détection de couronnes | Images drone ≈ 1,7 cm/px | Test OliveTreeCrownsDb : F1 0,82, mAP50 0,84 |
 | — (`opencv_crowns.py`) | Méthode OpenCV (différence de gaussiennes) | Satellite 0,3-0,7 m | Test OQDS : précision 0,45, rappel 0,53, F1 0,48 |
 | `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,69, précision 0,88, rappel 0,56 (OpenCV 0,56) |
@@ -165,8 +178,8 @@ indépendant avec les arbres du vol drone comme référence (`couronnes_sat_yolo
 
 `siamese_v2.json` contient la normalisation, le seuil (0,7185, F1 maximal en Validation) et les garde-fous G1-G5,
 exportés du checkpoint d'entraînement : le worker n'a pas besoin de PyTorch. `siamese_esri.json` a la même forme ; sa
-normalisation par patch est dans le graphe ONNX (moyenne 0, écart-type 1 dans la carte), son seuil (0,4096) et le bas
-de sa bande « à vérifier » (0,2374) sont fixés sur les blocs val Wayback, ses autres garde-fous sont ceux du v2. Chaque fichier ONNX est vérifié par son
+normalisation par patch est dans le graphe ONNX (moyenne 0, écart-type 1 dans la carte), sa taille de patch (`patch_px` = 48),
+son seuil (0,4147) et le bas de sa bande « à vérifier » (0,2112) sont fixés sur les blocs val Wayback, ses autres garde-fous sont ceux du v2. Chaque fichier ONNX est vérifié par son
 empreinte SHA-256 au démarrage. Le détecteur est choisi selon la résolution de l'image :
 
 | Résolution | Détection des couronnes | Change Detection |

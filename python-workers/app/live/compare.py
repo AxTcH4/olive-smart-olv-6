@@ -240,7 +240,7 @@ def crown_presence(rgb: np.ndarray, pts: np.ndarray, trees: np.ndarray, area: np
 # --------------------------------------------------------------------------- décision par arbre
 def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray,
                         pts_b: np.ndarray, gsd: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Siamese CNN (v2 ou Esri) sur les patches de 16 m centrés sur l'arbre (date ancienne en pts_a, date récente en pts_b,
+    """Siamese CNN (v2 ou Esri) sur les patches (16 m pour v2, 24 m pour Esri v2 : taille lue dans la fiche du modèle) centrés sur l'arbre (date ancienne en pts_a, date récente en pts_b,
     c'est-à-dire après recalage) : probabilité de disparition (moyenne des 5 graines), part de pixels sans image
     (garde-fou G1) et écart de luminosité (garde-fou G2). Prétraitement et score : ceux de change_detection."""
     p0 = siamese_v2.patches_at(siamese, img_a, pts_a, gsd)
