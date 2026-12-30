@@ -22,6 +22,7 @@ Flux d'événements (une ligne JSON par événement) :
 """
 from __future__ import annotations
 
+import json
 import logging
 import math
 import time
@@ -76,6 +77,14 @@ SIAMESE_VERIFY = 0.5063  # probabilité entre ce seuil (bas de la bande G3 du mo
 # trois fois plus de disparus invérifiables). Seuils : ceux de la carte (seuil, bas de la bande G3).
 ESRI_DECISION = True
 ESRI_CANDIDATE_CONF = 1.0
+# Combinaison (models/disparition_esri.json) : la probabilité du Siamese Esri est combinée, par une régression
+# logistique à deux variables, au pic de corrélation locale entre les deux dates autour de l'arbre (gris passe-haut,
+# fenêtre de 20 m, recherche à ±2,5 m : un recalage fin par arbre ; pic bas = le voisinage a changé). Projet DL,
+# scripts/disparition_v2.py, réglage sur les blocs Wayback val, test lu une fois : à 35 alertes sur 2 870 arbres
+# présents, 60 arrachés reconnus sur 141 contre 43 pour le Siamese seul (PR-AUC 0,50 contre 0,40) ; au seuil figé
+# sur val, 83 sur 141 pour 74 alertes (Siamese seul à son seuil : 42 pour 35). Sans le fichier : Siamese seul.
+COMBINE_CARD = "disparition_esri.json"
+_combine_cache: dict = {}
 
 log = logging.getLogger("olivesmart.live")
 
@@ -249,6 +258,43 @@ def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndar
             siamese_v2.luminance_change(p0, p1))
 
 
+def correlation_peak(img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray, pts_b: np.ndarray, gsd: float,
+                     half_m: float = 10.0, search_m: float = 2.5) -> np.ndarray:
+    """Pic de corrélation normalisée du gris passe-haut entre une fenêtre de 2*half_m autour de chaque arbre ancien
+    (pts_a dans img_a) et sa place récente (pts_b dans img_b), cherché à ±search_m : recalage fin propre à l'arbre.
+    1 = voisinage inchangé ; bas = changement autour de l'arbre. NaN si une fenêtre est uniforme (hors image)."""
+    def hp(img):
+        g = cv2.GaussianBlur(cv2.cvtColor(img, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), 0.8)
+        return g - cv2.GaussianBlur(g, (0, 0), 6)
+    h, s = int(round(half_m / gsd)), int(round(search_m / gsd))
+    pa, pb = np.pad(hp(img_a), h + s), np.pad(hp(img_b), h + s)
+    out = np.full(len(pts_a), np.nan)
+    for i, ((px, py), (qx, qy)) in enumerate(zip(pts_a, pts_b)):
+        ax, ay, bx, by = int(round(px)) + h + s, int(round(py)) + h + s, int(round(qx)) + h + s, int(round(qy)) + h + s
+        t = pa[ay - h:ay + h, ax - h:ax + h]
+        w = pb[by - h - s:by + h + s, bx - h - s:bx + h + s]
+        if t.shape != (2 * h, 2 * h) or w.shape != (2 * (h + s), 2 * (h + s)) or t.std() < 1e-3 or w.std() < 1e-3:
+            continue
+        out[i] = float(cv2.matchTemplate(w, t, cv2.TM_CCOEFF_NORMED).max())
+    return out
+
+
+def combine_card() -> dict | None:
+    """Carte de la combinaison Siamese Esri + corrélation locale (None si le fichier manque)."""
+    if "card" not in _combine_cache:
+        path = config.MODELS_DIR / COMBINE_CARD
+        _combine_cache["card"] = json.loads(path.read_text(encoding="utf-8")) if path.exists() else None
+    return _combine_cache["card"]
+
+
+def combined_probability(card: dict, prob: np.ndarray, peak: np.ndarray) -> np.ndarray:
+    """sigmoïde(w0 * logit(p Siamese) + w1 * log(1 - pic) + b), pic manquant remplacé par la médiane de réglage."""
+    p = np.clip(np.asarray(prob, float), 1e-4, 1 - 1e-4)
+    k = np.clip(np.where(np.isfinite(peak), peak, card["pic_manquant"]), -0.99, 0.99)
+    z = card["coefficients"][0] * np.log(p / (1 - p)) + card["coefficients"][1] * np.log(1 - k) + card["constante"]
+    return 1 / (1 + np.exp(-z))
+
+
 def is_esri(siamese: SiameseModel | None) -> bool:
     return siamese is not None and siamese.card.get("nom") == "siamese_esri"
 
@@ -319,6 +365,9 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
     ratio_a = crown_presence(img_a, cand, pa[_in(in_parcel, pa)], area_a, gsd)
     matched = examined & (d_strong <= tol)            # arbre bien détecté au même endroit à la date récente
     prob = np.full(len(cand), np.nan)
+    siamese_prob = np.full(len(cand), np.nan)       # Siamese seul, quand la combinaison décide
+    peak = np.full(len(cand), np.nan)
+    threshold = None
     twin = np.zeros(len(cand), bool)
 
     def drop_twins(gone: np.ndarray) -> np.ndarray:
@@ -333,10 +382,19 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
         card = siamese.card
         todo = examined & ~matched
         black = np.zeros(len(cand))
+        threshold = siamese.threshold
+        combo = combine_card() if is_esri(siamese) else None
         if todo.any():
             prob[todo], black[todo], dlum = siamese_probability(siamese, img_a, img_b, cand[todo], moved[todo], gsd)
+            if combo is not None:
+                siamese_prob[todo] = prob[todo]
+                peak[todo] = correlation_peak(img_a, img_b, cand[todo], moved[todo], gsd,
+                                              combo["fenetre_demi_m"], combo["recherche_m"])
+                prob[todo] = combined_probability(combo, prob[todo], peak[todo])
+        if combo is not None:
+            threshold, verify = float(combo["seuil"]), float(combo["bas_bande_verifier"])
         g1 = todo & (black > card["G1_noir_max"])     # patch en partie hors image : pas de décision du modèle
-        gone = todo & ~g1 & (prob >= siamese.threshold)
+        gone = todo & ~g1 & (prob >= threshold)
         twin = drop_twins(gone)
         gone &= ~twin
         doubt = todo & ~gone & ~twin & (g1 | (prob >= verify))
@@ -377,7 +435,8 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
             "matched": matched, "gone": gone, "doubt": doubt, "present": present, "probability": prob,
             "dStrong": d_strong, "dWeak": d_weak, "presenceAfter": ratio, "presenceBefore": ratio_a,
             "okBefore": ok_a, "okAfter": ok_b, "tol": tol, "warnings": warnings, "decision": decision,
-            "changeThreshold": round(siamese.threshold, 4) if use_siamese else None}
+            "siameseProbability": siamese_prob, "correlationPeak": peak,
+            "changeThreshold": round(threshold, 4) if use_siamese else None}
 
 
 # --------------------------------------------------------------------------- flux de comparaison
@@ -468,7 +527,11 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                     "nearestDetectionAfterM": round(float(near * gsd), 2) if np.isfinite(near) else None,
                     "presenceBefore": round(float(ratio_a[i]), 2) if np.isfinite(ratio_a[i]) else None,
                     "presenceAfter": round(float(ratio[i]), 2) if np.isfinite(ratio[i]) else None,
-                    "changeProbability": round(float(prob[i]), 3) if np.isfinite(prob[i]) else None}
+                    "changeProbability": round(float(prob[i]), 3) if np.isfinite(prob[i]) else None,
+                    "siameseProbability": round(float(r["siameseProbability"][i]), 3)
+                    if np.isfinite(r["siameseProbability"][i]) else None,
+                    "correlationPeak": round(float(r["correlationPeak"][i]), 3)
+                    if np.isfinite(r["correlationPeak"][i]) else None}
 
         disappeared = [item(i, "DISAPPEARED", k) for k, i in enumerate(np.flatnonzero(r["gone"]), 1)]
         to_verify = [item(i, "TO_VERIFY", k) for k, i in enumerate(np.flatnonzero(r["doubt"]), 1)]
