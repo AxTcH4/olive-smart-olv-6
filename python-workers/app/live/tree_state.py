@@ -201,9 +201,11 @@ def _regularity(xy: np.ndarray, sub: np.ndarray, v1: np.ndarray, v2: np.ndarray)
     return float(np.mean([_has_tree(xy, sub + v, 0.3 * np.linalg.norm(v)).mean() for v in (v1, v2)]))
 
 
-def local_lattices(xy: np.ndarray) -> list[dict]:
+def local_lattices(xy: np.ndarray, regularity_min: float | None = None) -> list[dict]:
     """Maille de plantation estimée case par case (cases de GAP_CELL_M) : un verger peut réunir plusieurs blocs
-    d'orientations ou d'écartements différents. Chaque case porte ses deux vecteurs et sa régularité."""
+    d'orientations ou d'écartements différents. Chaque case porte ses deux vecteurs et sa régularité
+    (case « régulière » au-dessus de `regularity_min`, GAP_REGULARITY par défaut)."""
+    regularity_min = GAP_REGULARITY if regularity_min is None else regularity_min
     if len(xy) < GAP_MIN_TREES:
         return []
     lo = xy.min(axis=0)
@@ -225,12 +227,13 @@ def local_lattices(xy: np.ndarray) -> list[dict]:
         if not (GAP_SPACING_M[0] <= min(n1, n2) and max(n1, n2) <= GAP_SPACING_M[1]):
             continue
         reg = _regularity(xy, xy[near], v1, v2)
-        info.update(v1=v1, v2=v2, regularity=reg, regular=reg >= GAP_REGULARITY)
+        info.update(v1=v1, v2=v2, regularity=reg, regular=reg >= regularity_min)
     return out
 
 
 def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, edge_distance=None,
-                     look=None) -> tuple[list[dict], dict]:
+                     look=None, regularity_min: float | None = None,
+                     ring_min: float | None = None) -> tuple[list[dict], dict]:
     """Emplacements où la grille locale attend un arbre qui n'a pas été vu, avec un indice de confiance.
 
     Règles (toutes nécessaires) :
@@ -246,13 +249,15 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
         moitié de la maille ne peut être que l'arbre de ce nœud, décalé) ;
       - aucune détection faible à moins de GAP_WEAK_VETO fois la distance entre arbres ;
       - `look(p)` (aspect du sol, 0 à 1) >= GAP_SOIL_MIN.
+    `regularity_min`, `ring_min` : remplacent GAP_REGULARITY et GAP_RING_MIN (candidats de la comparaison de dates).
     Confiance (0 à 1) : moyenne de l'aspect du sol et de l'éloignement de la détection faible la plus proche
     (1 au-delà de 0,8 fois la distance entre arbres). Sur les blocs « val » d'OQDS, ce sont les deux indices liés au
     sol nu (NDVI) ; la part de voisins occupés et la régularité ne l'étaient pas et restent de simples règles.
     """
     weak_xy = np.zeros((0, 2)) if weak_xy is None else np.asarray(weak_xy, float).reshape(-1, 2)
     support = np.vstack([xy, weak_xy]) if GAP_SUPPORT_WEAK and len(weak_xy) else xy
-    cells = local_lattices(xy)
+    ring_min = GAP_RING_MIN if ring_min is None else ring_min
+    cells = local_lattices(xy, regularity_min)
     regular = [c for c in cells if c["regular"]]
     n_reg = sum(len(c["members"]) for c in regular)
     info = {"regular": bool(regular), "regularity": round(n_reg / len(xy), 2) if len(xy) else 0.0,
@@ -307,7 +312,7 @@ def find_gaps_scored(xy: np.ndarray, inside, weak_xy: np.ndarray | None = None, 
         tol = 0.35 * min(np.linalg.norm(v1), np.linalg.norm(v2))
         occupied = _has_tree(support, ring, tol)
         ring_frac = float(occupied.mean())
-        if ring_frac < GAP_RING_MIN:
+        if ring_frac < ring_min:
             continue
         axial = int(occupied[[1, 3, 4, 6]].sum())            # (a, b) = (-1, 0), (0, -1), (0, 1), (1, 0)
         if axial < GAP_AXIAL_MIN:

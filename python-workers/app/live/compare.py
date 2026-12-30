@@ -86,6 +86,18 @@ ESRI_CANDIDATE_CONF = 1.0
 # Chaîne complète, test : 4 arrachés disparus et 3 + 1 présents signalés (avant : 3 et 2 + 1) ; le gain reste petit
 # tant que YOLO ne retient à la date ancienne que 15 des 141 arrachés (candidats).
 COMBINE_CARD = "disparition_esri.json"
+# Candidats de la grille de plantation (avec le Siamese Esri seulement) : nœuds vides de la grille portée par les arbres
+# des deux dates (date ancienne + date récente ramenée par le recalage) où l'image ancienne montre une couronne
+# (crown_presence >= GRID_PRESENCE_MIN, point recentré sur le plus sombre à moins de GRID_SNAP_M). Un arbre manqué
+# par YOLO à la date ancienne puis disparu tombe dans ces trous. La décision reste celle du Siamese + corrélation.
+# Projet DL, scripts/disparition_v3_candidats.py, blocs Wayback val seulement (les blocs test ont déjà servi) :
+# arrachés signalés 11 -> 17 sur 123, arbres présents signalés 7 -> 7, signalés sans arbre OQDS à 2,5 m 143 -> 156 ;
+# le gain vient surtout d'un verger. Meknès MEK-1 : 4 disparus avant et après, 31 arbres examinés de plus.
+GRID_CANDIDATES = True
+GRID_PRESENCE_MIN = 0.5
+GRID_REGULARITY = 0.30   # grille moins exigeante que celle des emplacements vides (0,45 / 0,375) : réglée sur val
+GRID_RING_MIN = 0.25
+GRID_SNAP_M = 1.0
 _combine_cache: dict = {}
 
 log = logging.getLogger("olivesmart.live")
@@ -248,6 +260,49 @@ def crown_presence(rgb: np.ndarray, pts: np.ndarray, trees: np.ndarray, area: np
     return out
 
 
+# --------------------------------------------------------------------------- candidats de la grille
+def grid_candidates(img_a: np.ndarray, cov_a: np.ndarray, in_parcel: np.ndarray, pa: np.ndarray, pb_back: np.ndarray,
+                    gsd: float, tol: float) -> np.ndarray:
+    """Nœuds vides de la grille de plantation portée par les arbres des deux dates (pa, et pb_back : arbres récents
+    ramenés dans l'image ancienne), avec une couronne à la date ancienne (px). Loin (> tol) des arbres anciens."""
+    support = pa
+    if len(pb_back):
+        support = np.vstack([pa, pb_back[_nearest(pb_back, pa)[0] > MATCH_M / gsd]]) if len(pa) else pb_back
+    if len(support) < tree_state.GAP_MIN_TREES or not len(pa):
+        return np.zeros((0, 2))
+    area = in_parcel & cov_a
+    H, W = area.shape
+
+    def inside(p):
+        x, y = int(p[0] / gsd), int(p[1] / gsd)
+        return 0 <= x < W and 0 <= y < H and bool(area[y, x])
+    gaps, _ = tree_state.find_gaps_scored(support * gsd, inside, regularity_min=GRID_REGULARITY,
+                                          ring_min=GRID_RING_MIN)
+    if not gaps:
+        return np.zeros((0, 2))
+    pts = np.array([g["xy"] for g in gaps], float) / gsd
+    gray = cv2.GaussianBlur(cv2.cvtColor(img_a, cv2.COLOR_RGB2GRAY).astype(np.float32), (0, 0), CROWN_R_M / gsd)
+    r = int(round(GRID_SNAP_M / gsd))
+    for i, (x, y) in enumerate(pts):
+        cx, cy = int(round(x)), int(round(y))
+        y0, y1, x0, x1 = max(cy - r, 0), min(cy + r + 1, H), max(cx - r, 0), min(cx + r + 1, W)
+        win = gray[y0:y1, x0:x1]
+        if win.size:
+            j, k = np.unravel_index(int(win.argmin()), win.shape)
+            pts[i] = (x0 + k, y0 + j)
+    ra = crown_presence(img_a, pts, pa[_in(in_parcel, pa)], area, gsd)
+    pts = pts[np.nan_to_num(ra, nan=-1.0) >= GRID_PRESENCE_MIN]
+    if len(pts) and len(support) >= 2:               # loin d'un arbre de la grille après recentrage
+        pts = pts[_nearest(pts, support)[0] > 0.5 * float(np.median(_nearest_other(support)[0]))]
+    if len(pts):
+        pts = pts[_nearest(pts, pa)[0] > tol]
+    chosen: list[int] = []
+    for i in range(len(pts)):
+        if all(np.linalg.norm(pts[i] - pts[j]) > tol for j in chosen):
+            chosen.append(i)
+    return pts[chosen].reshape(-1, 2)
+
+
 # --------------------------------------------------------------------------- décision par arbre
 def siamese_probability(siamese: SiameseModel, img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray,
                         pts_b: np.ndarray, gsd: float) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
@@ -355,6 +410,14 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
             if all(np.linalg.norm(ex[i] - ex[j]) > tol for j in chosen):
                 chosen.append(int(i))
         cand, cs = np.vstack([pa, ex[chosen]]), np.concatenate([sa, es[chosen]])
+    from_grid = np.zeros(len(cand), bool)
+    if use_siamese and GRID_CANDIDATES and is_esri(siamese):
+        gp = grid_candidates(img_a, cov_a, in_parcel, pa, pb - sxy if len(pb) else pb, gsd, tol)
+        if len(gp) and len(cand) > len(pa):           # une détection faible déjà candidate au même endroit
+            gp = gp[_nearest(gp, cand[len(pa):])[0] > tol]
+        if len(gp):
+            cand, cs = np.vstack([cand, gp]), np.concatenate([cs, np.zeros(len(gp))])
+            from_grid = np.r_[from_grid, np.ones(len(gp), bool)]
 
     inside = _in(in_parcel, cand)
     moved = cand + sxy
@@ -437,7 +500,7 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
             "matched": matched, "gone": gone, "doubt": doubt, "present": present, "probability": prob,
             "dStrong": d_strong, "dWeak": d_weak, "presenceAfter": ratio, "presenceBefore": ratio_a,
             "okBefore": ok_a, "okAfter": ok_b, "tol": tol, "warnings": warnings, "decision": decision,
-            "siameseProbability": siamese_prob, "correlationPeak": peak,
+            "siameseProbability": siamese_prob, "correlationPeak": peak, "fromGrid": from_grid,
             "changeThreshold": round(threshold, 4) if use_siamese else None}
 
 
@@ -525,7 +588,7 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
             return {"id": f"{'D' if status == 'DISAPPEARED' else 'V'}{n:04d}", "status": status,
                     "lat": round(float(ob), 7), "lon": round(float(lb), 7),
                     "latBefore": round(float(oa), 7), "lonBefore": round(float(la), 7),
-                    "scoreBefore": round(float(cs[i]), 3),
+                    "scoreBefore": round(float(cs[i]), 3), "fromGrid": bool(r["fromGrid"][i]),
                     "nearestDetectionAfterM": round(float(near * gsd), 2) if np.isfinite(near) else None,
                     "presenceBefore": round(float(ratio_a[i]), 2) if np.isfinite(ratio_a[i]) else None,
                     "presenceAfter": round(float(ratio[i]), 2) if np.isfinite(ratio[i]) else None,

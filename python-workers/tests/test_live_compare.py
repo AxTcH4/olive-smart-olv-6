@@ -558,6 +558,7 @@ def test_esri_verify_band(monkeypatch):
     args = _decide_inputs()
     esri = _fake_esri()
     monkeypatch.setitem(compare._combine_cache, "card", None)      # Siamese seul (sans la combinaison)
+    monkeypatch.setattr(compare, "GRID_CANDIDATES", False)          # seuls les trois arbres non retrouvés
     lo, thr = esri.card["bande_G3"][0], esri.threshold
     probs = iter([thr + 0.01, (lo + thr) / 2, lo - 0.01])
     monkeypatch.setattr(compare, "siamese_probability", lambda s, a, b, pa, pb, g: (
@@ -566,6 +567,28 @@ def test_esri_verify_band(monkeypatch):
     order = np.flatnonzero(r["examined"] & ~r["matched"])
     assert r["decision"] == "siamese" and len(order) == 3
     assert r["gone"][order[0]] and r["doubt"][order[1]] and r["present"][order[2]]
+
+
+def test_grid_candidate_recovers_tree_missed_at_first_date(monkeypatch):
+    """Arbre arraché que le détecteur n'a pas vu à la date ancienne : la grille des deux dates le rend candidat (le
+    Siamese décide ensuite) ; sans GRID_CANDIDATES, il n'est pas examiné."""
+    from types import SimpleNamespace
+    a, b, cov_a, cov_b, same, parcel_mask, det_a, det_b, shift, gsd = _decide_inputs()
+    i, j = REMOVED.__iter__().__next__()
+    gx, gy = 12 * i + 6 - 127121 * 256, 12 * j + 6 - 104813 * 256          # centre de l'arbre dans la mosaïque
+    pa = det_a[0]
+    miss = np.linalg.norm(pa - [gx, gy], axis=1) <= 3
+    assert miss.sum() == 1
+    det_a = (pa[~miss], det_a[1][~miss], det_a[2], det_a[3])
+    monkeypatch.setattr(compare, "siamese_probability", lambda s, x, y, p, q, g: (
+        np.full(len(p), 0.99), np.zeros(len(p)), np.zeros(len(p))))
+    args = (a, b, cov_a, cov_b, same, parcel_mask, det_a, det_b, shift, gsd, SimpleNamespace(threshold=0.5), _fake_esri())
+    r = compare.decide(*args)
+    near = np.linalg.norm(r["points"] - [gx, gy], axis=1) <= r["tol"]
+    assert (near & r["fromGrid"] & r["examined"]).any()
+    monkeypatch.setattr(compare, "GRID_CANDIDATES", False)
+    r = compare.decide(*args)
+    assert not (np.linalg.norm(r["points"] - [gx, gy], axis=1) <= r["tol"]).any() and not r["fromGrid"].any()
 
 
 def test_api_parcel_comparison_uses_esri_siamese(client, fake_wayback, fake_yolo, monkeypatch):
