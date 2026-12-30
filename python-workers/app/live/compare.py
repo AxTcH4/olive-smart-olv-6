@@ -83,6 +83,8 @@ ESRI_CANDIDATE_CONF = 1.0
 # scripts/disparition_v2.py, réglage sur les blocs Wayback val, test lu une fois : à 35 alertes sur 2 870 arbres
 # présents, 60 arrachés reconnus sur 141 contre 43 pour le Siamese seul (PR-AUC 0,50 contre 0,40) ; au seuil figé
 # sur val, 83 sur 141 pour 74 alertes (Siamese seul à son seuil : 42 pour 35). Sans le fichier : Siamese seul.
+# Chaîne complète, test : 4 arrachés disparus et 3 + 1 présents signalés (avant : 3 et 2 + 1) ; le gain reste petit
+# tant que YOLO ne retient à la date ancienne que 15 des 141 arrachés (candidats).
 COMBINE_CARD = "disparition_esri.json"
 _combine_cache: dict = {}
 
