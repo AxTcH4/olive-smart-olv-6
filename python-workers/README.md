@@ -167,7 +167,7 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `siamese_esri_seed0..4.onnx` + `siamese_esri.json` | Siamese CNN (architecture v2, patch de 48 px) entraîné pour le rendu Esri sur des paires OQDS recalées, ensemble de 5 graines ; comparaison de dates en direct | Tuiles Esri Wayback 0,5 m (Pouilles, vérité OQDS) | Blocs test Wayback : PR-AUC 0,403, ROC-AUC 0,932, 42 arrachés sur 141 au seuil (35 alertes sur 2 870) ; version 1 (copie dans `Project-JEE_DL/outputs/siamese_robuste/ancien/`) : 0,375, 0,913, 49 (46 alertes) |
 | `couronnes_yolo11n.onnx` + `couronnes_yolo11n.json` | YOLO11n, détection de couronnes | Images drone ≈ 1,7 cm/px | Test OliveTreeCrownsDb : F1 0,82, mAP50 0,84 |
 | — (`opencv_crowns.py`) | Méthode OpenCV (différence de gaussiennes) | Satellite 0,3-0,7 m | Test OQDS : précision 0,45, rappel 0,53, F1 0,48 |
-| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,69, précision 0,88, rappel 0,56 (OpenCV 0,56) |
+| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,70, précision 0,89, rappel 0,57 (OpenCV 0,56) |
 
 Le détecteur satellite est entraîné sur des jeux publics où **tous** les arbres sont étiquetés (OAM-TCD, Bengaluru
 WorldView-3, arbres hyperarides, CC BY 4.0) et sur OQDS 2019, ramenés à 0,5 m/px. OQDS seul ne suffit pas : ses points
@@ -175,6 +175,10 @@ ne couvrent qu'environ la moitié des couronnes visibles, et ceux de 2020-2021 n
 Le modèle, son seuil (0,12) et le recouvrement de la NMS (0,2) sont choisis sur la Validation ; YOLO11s (+0,008 de F1,
 3,7 fois plus lent sur CPU) et l'ajout d'AgroForestree (moins bon) ont été essayés et écartés ; le verger de Meknès, absent de l'entraînement, sert de test
 indépendant avec les arbres du vol drone comme référence (`couronnes_sat_yolo11n.json`, `test_independant_meknes`).
+Réglage v2 (mêmes poids, `reglage_v2` dans la fiche) : l'image est agrandie à une échelle d'entrée de 0,30 m et le seuil
+passe à 0,08, choisis sur les blocs Wayback val des Pouilles. À précision d'inventaire égale, le rappel des oliviers OQDS
+sur l'image GeoEye 2018 passe de 0,12 à 0,32 (arrachés : 0,08 à 0,28). Test tenu à l'écart (registre Xylella, lu une fois) :
+rappel 0,62 -> 0,66, mais précision lue à l'oeil 0,89 -> 0,84 (écart incertain) ; Meknès F1 local 0,687 -> 0,696.
 
 `siamese_v2.json` contient la normalisation, le seuil (0,7185, F1 maximal en Validation) et les garde-fous G1-G5,
 exportés du checkpoint d'entraînement : le worker n'a pas besoin de PyTorch. `siamese_esri.json` a la même forme ; sa
