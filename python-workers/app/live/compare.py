@@ -92,7 +92,11 @@ COMBINE_CARD = "disparition_esri.json"
 # logit(réseau v4), logit(Siamese Esri) et log(1 - pic). Projet DL, scripts/disparition_v4_*.py, réglage sur les blocs
 # Wayback val ; test neuf (49 blocs hors de l'emprise OQDS, lectures d'images par IA, pas une vérité terrain) lu une
 # fois : 69 disparus visibles reconnus sur 116 pour 23 alertes sur 1 649 arbres présents (combinaison v2 : 62 pour
-# 39) ; à alertes égales, 79 contre 62 (écart bootstrap par bloc +7 à +24 points). Sans les fichiers : combinaison v2.
+# 39) ; à alertes égales, 79 contre 62 (écart bootstrap par bloc +7 à +24 points). Chaîne complète sur val : 18
+# arrachés signalés contre 17, mais 15 arbres présents signalés contre 7 (petits nombres). Objectif de 90 % des
+# disparus visibles non atteint : il faudrait 16 % d'alertes. Sans les fichiers : combinaison v2.
+# ESRI_CANDIDATE_CONF abaissé à 0,03 (chaîne val, v4) : 25 arrachés signalés au lieu de 18 mais 470 signalés sans
+# vérité au lieu de 183 : laissé à 1,0.
 V4_CARD = "disparition_v4.json"
 _v4_cache: dict = {}
 # Candidats de la grille de plantation (avec le Siamese Esri seulement) : nœuds vides de la grille portée par les arbres
