@@ -86,6 +86,15 @@ ESRI_CANDIDATE_CONF = 1.0
 # Chaîne complète, test : 4 arrachés disparus et 3 + 1 présents signalés (avant : 3 et 2 + 1) ; le gain reste petit
 # tant que YOLO ne retient à la date ancienne que 15 des 141 arrachés (candidats).
 COMBINE_CARD = "disparition_esri.json"
+# Réseau de changement v4 (models/disparition_v4.json + disparition_v4.onnx) : ResNet-18 tronqué (ImageNet) appliqué
+# aux deux dates (patch de 40 m à 0,5 m), entraîné sur des paires Wayback des blocs OQDS train (arrachés réels et
+# suppressions de couronne simulées). Sa probabilité s'ajoute à la combinaison : régression logistique sur
+# logit(réseau v4), logit(Siamese Esri) et log(1 - pic). Projet DL, scripts/disparition_v4_*.py, réglage sur les blocs
+# Wayback val ; test neuf (49 blocs hors de l'emprise OQDS, lectures d'images par IA, pas une vérité terrain) lu une
+# fois : 69 disparus visibles reconnus sur 116 pour 23 alertes sur 1 649 arbres présents (combinaison v2 : 62 pour
+# 39) ; à alertes égales, 79 contre 62 (écart bootstrap par bloc +7 à +24 points). Sans les fichiers : combinaison v2.
+V4_CARD = "disparition_v4.json"
+_v4_cache: dict = {}
 # Candidats de la grille de plantation (avec le Siamese Esri seulement) : nœuds vides de la grille portée par les arbres
 # des deux dates (date ancienne + date récente ramenée par le recalage) où l'image ancienne montre une couronne
 # (crown_presence >= GRID_PRESENCE_MIN, point recentré sur le plus sombre à moins de GRID_SNAP_M). Un arbre manqué
@@ -352,6 +361,82 @@ def combined_probability(card: dict, prob: np.ndarray, peak: np.ndarray) -> np.n
     return 1 / (1 + np.exp(-z))
 
 
+def v4_model():
+    """(carte, session ONNX) du réseau de changement v4, None si un fichier manque."""
+    if "v4" not in _v4_cache:
+        card_path = config.MODELS_DIR / V4_CARD
+        out = None
+        if card_path.exists():
+            card = json.loads(card_path.read_text(encoding="utf-8"))
+            onnx_path = config.MODELS_DIR / card["fichier_onnx"]
+            if onnx_path.exists():
+                import onnxruntime as ort
+                so = ort.SessionOptions()
+                so.intra_op_num_threads = 4
+                out = (card, ort.InferenceSession(str(onnx_path), so, providers=["CPUExecutionProvider"]))
+        _v4_cache["v4"] = out
+    return _v4_cache["v4"]
+
+
+def _v4_patches(img: np.ndarray, pts: np.ndarray, gsd: float, size: int, res: float) -> np.ndarray:
+    """Patches (n, size, size, 3) uint8 à res m/px centrés sur pts (comme disparition_v4_paires.crops)."""
+    s = gsd / res
+    im = cv2.resize(np.ascontiguousarray(img), None, fx=s, fy=s, interpolation=cv2.INTER_AREA) \
+        if abs(s - 1) >= 1e-3 else img
+    h = size // 2
+    pad = np.pad(im, ((h + 2, h + 2), (h + 2, h + 2), (0, 0)))
+    out = np.zeros((len(pts), size, size, 3), np.uint8)
+    for i, (c, r) in enumerate(np.asarray(pts, float).reshape(-1, 2) * s):
+        ic, ir = int(np.floor(c)) + h + 2, int(np.floor(r)) + h + 2
+        w = pad[ir - h:ir + h, ic - h:ic + h]
+        if w.shape[:2] == (size, size):
+            out[i] = w
+    return out
+
+
+def v4_probability(v4, img_a: np.ndarray, img_b: np.ndarray, pts_a: np.ndarray, pts_b: np.ndarray,
+                   gsd: float) -> np.ndarray:
+    """Probabilité de disparition du réseau v4 : chaque date normalisée par canal sur son patch, moyenne des
+    sigmoïdes des 4 quarts de tour."""
+    card, sess = v4
+    size, res = int(card["entree"]["patch_px"]), float(card["entree"]["resolution_m"])
+    pa, pb = _v4_patches(img_a, pts_a, gsd, size, res), _v4_patches(img_b, pts_b, gsd, size, res)
+
+    def norm(p):
+        x = p.astype(np.float32)
+        v = x.max(3) > 0
+        out = np.empty_like(x)
+        for i in range(len(x)):
+            if v[i].sum() > 10:
+                mu, sd = x[i][v[i]].mean(0), x[i][v[i]].std(0) + 8.0
+            else:
+                mu, sd = np.zeros(3, np.float32), np.full(3, 50.0, np.float32)
+            out[i] = (x[i] - mu) / sd
+        return out.transpose(0, 3, 1, 2)
+    x = np.concatenate([norm(pa), norm(pb)], 1).astype(np.float32)
+    probs = []
+    for k in range(4):
+        xr = np.ascontiguousarray(np.rot90(x, k, axes=(2, 3)))
+        logit = np.concatenate([sess.run(None, {"paire": xr[lo:lo + 256]})[0] for lo in range(0, len(xr), 256)])
+        probs.append(1 / (1 + np.exp(-logit.ravel())))
+    return np.mean(probs, 0)
+
+
+def combined_probability_v4(card: dict, p_net: np.ndarray, prob: np.ndarray, peak: np.ndarray) -> np.ndarray:
+    """sigmoïde(w0 logit(p v4) + w1 logit(p Siamese) + w2 log(1 - pic) + b), pic manquant : médiane de réglage."""
+    lg = lambda p: (lambda q: np.log(q / (1 - q)))(np.clip(np.asarray(p, float), 1e-4, 1 - 1e-4))   # noqa: E731
+    k = np.clip(np.where(np.isfinite(peak), peak, card["pic_manquant"]), -0.99, 0.99)
+    w = card["coefficients"]
+    z = w[0] * lg(p_net) + w[1] * lg(prob) + w[2] * np.log(1 - k) + card["constante"]
+    return 1 / (1 + np.exp(-z))
+
+
+def active_card() -> dict | None:
+    """Carte qui fixe le seuil pour le modèle Esri : v4 si ses fichiers sont là, sinon la combinaison v2."""
+    v4 = v4_model()
+    return v4[0] if v4 is not None else combine_card()
+
+
 def is_esri(siamese: SiameseModel | None) -> bool:
     return siamese is not None and siamese.card.get("nom") == "siamese_esri"
 
@@ -432,6 +517,7 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
     prob = np.full(len(cand), np.nan)
     siamese_prob = np.full(len(cand), np.nan)       # Siamese seul, quand la combinaison décide
     peak = np.full(len(cand), np.nan)
+    net_prob = np.full(len(cand), np.nan)           # réseau de changement v4, quand il décide avec la combinaison
     threshold = None
     twin = np.zeros(len(cand), bool)
 
@@ -449,14 +535,23 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
         black = np.zeros(len(cand))
         threshold = siamese.threshold
         combo = combine_card() if is_esri(siamese) else None
+        v4 = v4_model() if is_esri(siamese) else None
         if todo.any():
             prob[todo], black[todo], dlum = siamese_probability(siamese, img_a, img_b, cand[todo], moved[todo], gsd)
-            if combo is not None:
+            if v4 is not None:
+                siamese_prob[todo] = prob[todo]
+                peak[todo] = correlation_peak(img_a, img_b, cand[todo], moved[todo], gsd,
+                                              v4[0]["fenetre_demi_m"], v4[0]["recherche_m"])
+                net_prob[todo] = v4_probability(v4, img_a, img_b, cand[todo], moved[todo], gsd)
+                prob[todo] = combined_probability_v4(v4[0], net_prob[todo], prob[todo], peak[todo])
+            elif combo is not None:
                 siamese_prob[todo] = prob[todo]
                 peak[todo] = correlation_peak(img_a, img_b, cand[todo], moved[todo], gsd,
                                               combo["fenetre_demi_m"], combo["recherche_m"])
                 prob[todo] = combined_probability(combo, prob[todo], peak[todo])
-        if combo is not None:
+        if v4 is not None:
+            threshold, verify = float(v4[0]["seuil"]), float(v4[0]["bas_bande_verifier"])
+        elif combo is not None:
             threshold, verify = float(combo["seuil"]), float(combo["bas_bande_verifier"])
         g1 = todo & (black > card["G1_noir_max"])     # patch en partie hors image : pas de décision du modèle
         gone = todo & ~g1 & (prob >= threshold)
@@ -501,6 +596,7 @@ def decide(img_a: np.ndarray, img_b: np.ndarray, cov_a: np.ndarray, cov_b: np.nd
             "dStrong": d_strong, "dWeak": d_weak, "presenceAfter": ratio, "presenceBefore": ratio_a,
             "okBefore": ok_a, "okAfter": ok_b, "tol": tol, "warnings": warnings, "decision": decision,
             "siameseProbability": siamese_prob, "correlationPeak": peak, "fromGrid": from_grid,
+            "changeNetProbability": net_prob,
             "changeThreshold": round(threshold, 4) if use_siamese else None}
 
 
@@ -596,7 +692,9 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                     "siameseProbability": round(float(r["siameseProbability"][i]), 3)
                     if np.isfinite(r["siameseProbability"][i]) else None,
                     "correlationPeak": round(float(r["correlationPeak"][i]), 3)
-                    if np.isfinite(r["correlationPeak"][i]) else None}
+                    if np.isfinite(r["correlationPeak"][i]) else None,
+                    "changeNetProbability": round(float(r["changeNetProbability"][i]), 3)
+                    if np.isfinite(r["changeNetProbability"][i]) else None}
 
         disappeared = [item(i, "DISAPPEARED", k) for k, i in enumerate(np.flatnonzero(r["gone"]), 1)]
         to_verify = [item(i, "TO_VERIFY", k) for k, i in enumerate(np.flatnonzero(r["doubt"]), 1)]
