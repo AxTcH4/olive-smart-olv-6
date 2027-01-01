@@ -368,7 +368,7 @@ function SatelliteMode() {
                 placeholder="Nom de la parcelle"
                 value={parcelName}
                 onChange={(e) => setParcelName(e.target.value)}
-                maxLength={120}
+                maxLength={100}
               />
               <Button
                 variant="outline"
