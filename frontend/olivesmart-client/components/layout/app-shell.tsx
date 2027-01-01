@@ -5,6 +5,7 @@ import {
   ClipboardList,
   Database,
   Leaf,
+  LayoutDashboard,
   ListChecks,
   LogOut,
   Menu,
@@ -28,6 +29,7 @@ import { DemoBanner } from "./demo-banner";
 import { useSession } from "./session";
 
 const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean }[] = [
+  { href: "/vue-d-ensemble", label: "Vue d’ensemble", icon: LayoutDashboard },
   { href: "/direct", label: "Détection en direct", icon: Radar },
   { href: "/analyses", label: "Analyse temporelle", icon: CalendarRange },
   { href: "/arbres", label: "Suivi des arbres", icon: TreeDeciduous },

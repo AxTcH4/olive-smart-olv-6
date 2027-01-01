@@ -8,9 +8,10 @@ import {
   Play,
   Plane,
   Satellite,
+  Save,
   Square,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DataTable,
   ErrorAlert,
@@ -18,6 +19,8 @@ import {
   StatusBadge,
 } from "@/components/common";
 import { SatelliteMap, STATE_COLORS } from "@/components/live";
+import { useQuery } from "@/hooks/use-query";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -127,6 +130,14 @@ function SatelliteMode() {
     key: number;
   } | null>(null);
   const abort = useRef<AbortController | null>(null);
+  const [mapKey, setMapKey] = useState(0);
+  const [parcelName, setParcelName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  // Parcelles de l'utilisateur connecté (un administrateur les voit toutes).
+  const parcels = useQuery(api.supports.parcels ? "parcels" : null, () =>
+    api.parcels.list(),
+  );
 
   const run = async (geometry: PolygonGeometry) => {
     abort.current?.abort();
@@ -215,6 +226,45 @@ function SatelliteMode() {
     if (geometry && autoRun) void run(geometry);
   };
 
+  const loadSavedParcel = (id: string) => {
+    const p = parcels.data?.find((x) => x.id === id);
+    if (!p) return;
+    setParcel(p.geometry);
+    setParcelName(p.name);
+    setFlyTo(null); // sinon la carte recréée repartirait vers le dernier point visé
+    setMapKey((k) => k + 1); // la carte est recréée avec le contour enregistré, toujours modifiable
+    void run(p.geometry);
+  };
+
+  // Ouverture depuis la vue d'ensemble : /direct?parcelle=<id>
+  const wanted = useRef<string | null>(
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("parcelle"),
+  );
+  useEffect(() => {
+    if (!wanted.current || !parcels.data) return;
+    const id = wanted.current;
+    wanted.current = null;
+    loadSavedParcel(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parcels.data]);
+
+  const saveParcel = async () => {
+    if (!parcel || !parcelName.trim()) return;
+    setSaving(true);
+    setSavedMessage(null);
+    try {
+      const saved = await api.parcels.create({ name: parcelName.trim(), geometry: parcel });
+      setSavedMessage(`Parcelle « ${saved.name} » enregistrée.`);
+      parcels.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
+  };
+
   const select = (id: string) => {
     setSelected(id);
     const item =
@@ -265,6 +315,22 @@ function SatelliteMode() {
           >
             <LocateFixed /> Ma position
           </Button>
+          {api.supports.parcels && (parcels.data?.length ?? 0) > 0 && (
+            <NativeSelect
+              className="h-8 w-56"
+              value=""
+              onChange={(e) => loadSavedParcel(e.target.value)}
+            >
+              <NativeSelectOption value="">
+                Mes parcelles ({parcels.data?.length})…
+              </NativeSelectOption>
+              {parcels.data?.map((p) => (
+                <NativeSelectOption key={p.id} value={p.id}>
+                  {p.name}
+                </NativeSelectOption>
+              ))}
+            </NativeSelect>
+          )}
           <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
             <input
               type="checkbox"
@@ -275,6 +341,7 @@ function SatelliteMode() {
           </label>
         </div>
         <SatelliteMap
+          key={mapKey}
           drawing
           parcel={parcel}
           onParcelChange={onParcelChange}
@@ -293,6 +360,27 @@ function SatelliteMode() {
             <Button disabled={!parcel} onClick={() => parcel && run(parcel)}>
               <Play /> Détecter les oliviers
             </Button>
+          )}
+          {api.supports.parcels && parcel && !running && (
+            <>
+              <input
+                className="h-9 w-48 rounded-md border bg-background px-2 text-sm"
+                placeholder="Nom de la parcelle"
+                value={parcelName}
+                onChange={(e) => setParcelName(e.target.value)}
+                maxLength={120}
+              />
+              <Button
+                variant="outline"
+                disabled={saving || !parcelName.trim()}
+                onClick={() => void saveParcel()}
+              >
+                <Save /> Enregistrer
+              </Button>
+            </>
+          )}
+          {savedMessage && (
+            <p className="text-sm text-emerald-700">{savedMessage}</p>
           )}
           <p className="text-sm text-muted-foreground">
             {parcel
