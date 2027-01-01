@@ -65,7 +65,8 @@ class ChangeDetectionResult(CamelModel):
 
 def detect_changes(request: ChangeDetectionJobRequest, model: siamese.SiameseModel) -> ChangeDetectionResult:
     stored = job_store.load_processing(request.job_id)
-    acquisitions = sorted(stored["acquisitions"], key=lambda a: a["acquisitionDate"])
+    acquisitions = _with_registered_observations(request, stored["acquisitions"])
+    acquisitions = sorted(acquisitions, key=lambda a: a["acquisitionDate"])
     by_id = {a["acquisitionId"]: a for a in acquisitions}
     observations = {o["observationId"]: (a["acquisitionId"], o) for a in acquisitions for o in a["observations"]}
     order = {a["acquisitionId"]: i for i, a in enumerate(acquisitions)}
@@ -123,3 +124,19 @@ def detect_changes(request: ChangeDetectionJobRequest, model: siamese.SiameseMod
 
     return ChangeDetectionResult(job_id=request.job_id, model_version="siamese_v2", threshold=model.threshold,
                                  indicators=indicators, skipped=skipped, comparisons=comparisons, warnings=warnings)
+
+
+def _with_registered_observations(request: ChangeDetectionJobRequest, acquisitions: list[dict]) -> list[dict]:
+    """Remplace une acquisition dont Tree Tracking garde les observations d'un job précédent (analyse relancée)."""
+    wanted = {str(s.observation_id) for t in request.trees for s in t.snapshots}
+    stale = {a["acquisitionId"] for a in acquisitions
+             if not any(o["observationId"] in wanted for o in a["observations"])}
+    if not stale:
+        return acquisitions
+    earlier = job_store.acquisitions_from_other_jobs(stale, request.job_id)
+    result = []
+    for acq in acquisitions:
+        replacement = next((e for e in earlier.get(acq["acquisitionId"], [])
+                            if any(o["observationId"] in wanted for o in e["observations"])), None)
+        result.append(replacement or acq)
+    return result
