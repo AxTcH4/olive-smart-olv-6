@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import config
 from ..common.api_response import WorkerError, success
 from ..common.schemas import CamelModel
-from . import compare, drone, drone_v2, parcel, replay, wayback
+from . import compare, drone, drone_v4, parcel, replay, wayback
 
 router = APIRouter(prefix="/live", tags=["Détection en direct"])
 
@@ -108,7 +108,7 @@ async def drone_frame(request: Request, flight_id: str | None = Query(None, alia
 @router.post("/drone/videos")
 def start_video():
     """Démarre une vidéo sans GPS : chaque arbre vu sur plusieurs images n'est compté qu'une fois."""
-    return success("Vidéo démarrée.", {"videoId": drone_v2.new_video().id})
+    return success("Vidéo démarrée.", {"videoId": drone_v4.new_video().id})
 
 
 @router.post("/drone/videos/{video_id}/frames")
@@ -116,9 +116,9 @@ async def video_frame(video_id: str, request: Request):
     """Une image de la vidéo (corps : octets JPEG ou PNG) : couronnes de l'image et arbres uniques de la vidéo."""
     model = getattr(request.app.state, "yolo_v2", None)
     if model is None:
-        raise WorkerError(503, "MODEL_UNAVAILABLE", "Le détecteur drone v2 n'est pas chargé.")
+        raise WorkerError(503, "MODEL_UNAVAILABLE", "Le détecteur drone n'est pas chargé.")
     try:
-        video = drone_v2.get_video(video_id)
+        video = drone_v4.get_video(video_id)
     except KeyError:
         raise WorkerError(404, "VIDEO_NOT_FOUND", "Vidéo inconnue ou expirée.") from None
     declared = request.headers.get("content-length")
@@ -130,7 +130,7 @@ async def video_frame(video_id: str, request: Request):
     if len(data) > MAX_FRAME_BYTES:
         raise WorkerError(413, "IMAGE_TOO_LARGE", "Image trop volumineuse (40 Mo maximum).")
     frame = await run_in_threadpool(drone.read_frame, data)
-    out = await run_in_threadpool(drone_v2.process_video_frame, model, video, frame.rgb)
+    out = await run_in_threadpool(drone_v4.process_video_frame, model, video, frame.rgb)
     return success(f"{out['count']} couronne(s), {out['uniqueTrees']} arbre(s) unique(s).", out)
 
 

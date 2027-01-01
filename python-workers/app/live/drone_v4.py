@@ -1,4 +1,21 @@
-"""Détecteur de couronnes d'olivier v2 pour images et vidéos de drone (module autonome, à intégrer dans app/live).
+"""Détecteur de couronnes d'olivier v4 pour images et vidéos de drone (module autonome, à intégrer dans app/live).
+
+Même API que drone_v2 / drone_v3 (load_model, detect_frame, process_video_frame, VideoTracker, to_crowns). Ajouts v4 :
+  - modèle à deux classes (0 = couronne d'olivier, 1 = autre arbre) : détection des arbres sans distinction de
+    classe (NMS commune), puis on ne garde que les arbres dont la classe la plus probable est « olivier » ; un pin ou
+    un chêne détecté comme « autre arbre » efface ainsi la fausse alerte olivier au même endroit ;
+  - passes à plusieurs échelles facultatives (`echelles_passes`, par ex. (1,0, 1,6) pour les petits arbres), boîtes
+    regroupées ;
+  - candidats de l'échelle automatique réglables dans la fiche (`echelle_candidats`) pour tenir le budget CPU.
+  Avec une fiche v2 ou v3 (modèle à une classe, sans ces clés), le comportement est celui de la v2 / v3.
+
+Ajouts v3 (toujours valables) :
+  - échelle automatique affinée (une seconde mesure de la taille des couronnes à l'échelle retenue) ;
+  - augmentation au test facultative (miroir horizontal, boîtes fusionnées) ;
+  - fusion des couronnes coupées en deux boîtes (deux boîtes voisines dont l'union a la taille d'une couronne) ;
+  - identités des pistes exposées à chaque image (mesures de suivi IDF1 / MOTA).
+
+Description de la v2 (toujours valable) :
 
 Trois ajouts par rapport à drone.detect_crowns (v1) :
   1. échelle automatique quand la résolution au sol est inconnue (vidéo sans télémétrie, appareil inconnu) :
@@ -80,13 +97,28 @@ def nms(boxes, scores, iou_max):
 
 def postprocess(output: np.ndarray, tile_shape, nms_iou: float = NMS_IOU):
     p = output[0].T
-    p = p[p[:, 4] > CONF_MIN]
-    if not len(p):
-        return np.zeros((0, 4)), np.zeros(0)
-    b = np.c_[p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2, p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2]
-    s = p[:, 4]
-    k = nms(b, s, nms_iou)[:MAX_DET_PER_TILE]
-    b, s = b[k], s[k]
+    if p.shape[1] > 5:                                  # v4 : plusieurs classes -> arbres sans distinction, puis olivier
+        best = p[:, 4:].max(1)
+        p = p[best > CONF_MIN]
+        if not len(p):
+            return np.zeros((0, 4)), np.zeros(0)
+        b = np.c_[p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2, p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2]
+        k = nms(b, p[:, 4:].max(1), nms_iou)[:MAX_DET_PER_TILE]
+        p, b = p[k], b[k]
+        olive = p[:, 4:].argmax(1) == 0
+        b, s = b[olive], p[olive, 4]
+        k = s > CONF_MIN
+        b, s = b[k], s[k]
+        if not len(b):
+            return np.zeros((0, 4)), np.zeros(0)
+    else:
+        p = p[p[:, 4] > CONF_MIN]
+        if not len(p):
+            return np.zeros((0, 4)), np.zeros(0)
+        b = np.c_[p[:, 0] - p[:, 2] / 2, p[:, 1] - p[:, 3] / 2, p[:, 0] + p[:, 2] / 2, p[:, 1] + p[:, 3] / 2]
+        s = p[:, 4]
+        k = nms(b, s, nms_iou)[:MAX_DET_PER_TILE]
+        b, s = b[k], s[k]
     h, w = tile_shape
     gain = min(INPUT / h, INPUT / w)
     nh, nw = max(round(h * gain), 1), max(round(w * gain), 1)
@@ -149,6 +181,7 @@ class ScaleConfig:
     min_dets: int = 3
     s_min: float = 0.2
     s_max: float = 2.5
+    refine: int = 0                   # v3 : nombre de remesures de la taille des couronnes à l'échelle retenue
 
 
 def estimate_scale(session, rgb: np.ndarray, threshold: float, cfg: ScaleConfig = ScaleConfig()) -> tuple[float, dict]:
@@ -181,18 +214,134 @@ def estimate_scale(session, rgb: np.ndarray, threshold: float, cfg: ScaleConfig 
     if best is None:
         return 1.0, {"probes": info, "chosen": 1.0}
     s_star = float(np.clip(cfg.target_px / best[1], cfg.s_min, cfg.s_max))
+    for _ in range(cfg.refine):                       # v3 : remesure à l'échelle retenue (taille proche de la cible,
+        side = cfg.probe_side / s_star                # là où le modèle mesure le mieux les couronnes)
+        cw, ch = min(W, int(side)), min(H, int(side * 2 / 3) if W >= H else int(side))
+        x0, y0 = (W - cw) // 2, (H - ch) // 2
+        img = cv2.resize(rgb[y0:y0 + ch, x0:x0 + cw], None, fx=s_star, fy=s_star,
+                         interpolation=cv2.INTER_AREA if s_star < 1 else cv2.INTER_LINEAR)
+        b, sc = detect_tiled(session, img, threshold)
+        if len(b) < cfg.min_dets:
+            break
+        size = float(np.median(np.sqrt((b[:, 2] - b[:, 0]) * (b[:, 3] - b[:, 1])))) / s_star
+        info.append({"scale": round(s_star, 3), "n": int(len(b)), "sizePx": round(size, 1), "refine": True})
+        s_star = float(np.clip(cfg.target_px / size, cfg.s_min, cfg.s_max))
     return s_star, {"probes": info, "chosen": round(s_star, 3)}
 
 
+def merge_split(boxes: np.ndarray, scores: np.ndarray, max_union: float = 1.25, max_gap: float = 0.15,
+                min_ref: int = 5):
+    """v3 : fusionne deux boîtes voisines qui forment ensemble une seule couronne (gros arbre coupé en deux).
+
+    Critères (ref = taille médiane des couronnes de l'image, racine de l'aire) : les deux boîtes se touchent ou se
+    recouvrent (écart <= max_gap x ref), chacune est plus petite que ref, et la boîte union a une taille (racine de
+    l'aire) <= max_union x ref et un rapport largeur / hauteur entre 0,6 et 1,6. La paire la plus petite fusionne
+    d'abord ; une boîte ne fusionne qu'une fois. Désactivé s'il y a moins de min_ref boîtes (ref peu fiable).
+    """
+    n = len(boxes)
+    if n < max(min_ref, 2) or max_union <= 0:
+        return boxes, scores
+    size = np.sqrt((boxes[:, 2] - boxes[:, 0]) * (boxes[:, 3] - boxes[:, 1]))
+    ref = float(np.median(size))
+    cand = []
+    for i in range(n):
+        for j in range(i + 1, n):
+            if size[i] >= ref or size[j] >= ref:
+                continue
+            gx = max(boxes[i, 0], boxes[j, 0]) - min(boxes[i, 2], boxes[j, 2])
+            gy = max(boxes[i, 1], boxes[j, 1]) - min(boxes[i, 3], boxes[j, 3])
+            if max(gx, gy) > max_gap * ref:
+                continue
+            u = np.r_[np.minimum(boxes[i, :2], boxes[j, :2]), np.maximum(boxes[i, 2:], boxes[j, 2:])]
+            uw, uh = u[2] - u[0], u[3] - u[1]
+            su = float(np.sqrt(uw * uh))
+            if su <= max_union * ref and 0.6 <= uw / max(uh, 1e-9) <= 1.6:
+                cand.append((su, i, j, u))
+    if not cand:
+        return boxes, scores
+    used, new_b, new_s = set(), [], []
+    for su, i, j, u in sorted(cand, key=lambda c: c[0]):
+        if i in used or j in used:
+            continue
+        used |= {i, j}
+        new_b.append(u); new_s.append(max(scores[i], scores[j]))
+    keep = [k for k in range(n) if k not in used]
+    return np.r_[boxes[keep], np.array(new_b)].reshape(-1, 4), np.r_[scores[keep], np.array(new_s)]
+
+
+def _fuse(bl, sl, passes, iou_min=0.55):
+    """Regroupe les boîtes de plusieurs passes (IoU >= iou_min) ; score = somme / nombre de passes."""
+    B, S = np.concatenate(bl), np.concatenate(sl)
+    if not len(B):
+        return np.zeros((0, 4)), np.zeros(0)
+    order = np.argsort(-S)
+    used = np.zeros(len(B), bool)
+    ob, os_ = [], []
+    for i in order:
+        if used[i]:
+            continue
+        m = iou_matrix(B[i:i + 1], B)[0][0]
+        g = np.nonzero((m >= iou_min) & ~used)[0]
+        used[g] = True
+        ob.append((B[g] * S[g, None]).sum(0) / S[g].sum()); os_.append(min(S[g].sum() / passes, 1.0))
+    return np.array(ob), np.array(os_)
+
+
+def _union(bl, sl, iou_max=0.5, ios_max=0.7):
+    """v4 : réunion de passes à plusieurs échelles ; une boîte est gardée si elle ne recouvre pas (IoU > iou_max ou
+    intersection / plus petite aire > ios_max) une boîte de meilleur score déjà gardée."""
+    B, S = np.concatenate(bl), np.concatenate(sl)
+    if not len(B):
+        return np.zeros((0, 4)), np.zeros(0)
+    keep = []
+    for i in np.argsort(-S, kind="stable"):
+        if keep:
+            g = np.array(keep)
+            m, inter, ai, ag = iou_matrix(B[i:i + 1], B[g])
+            ios = inter[0] / np.maximum(np.minimum(ai[0], ag), 1e-9)
+            if (m[0] > iou_max).any() or (ios > ios_max).any():
+                continue
+        keep.append(i)
+    return B[keep], S[keep]
+
+
 def detect_frame(session, rgb: np.ndarray, threshold: float, scale: float | None = None,
-                 cfg: ScaleConfig = ScaleConfig(), nms_iou: float = NMS_IOU) -> dict:
-    """Détection sur une image entière : échelle donnée (gsd connu) ou estimée ; boîtes en pixels d'origine."""
+                 cfg: ScaleConfig = ScaleConfig(), nms_iou: float = NMS_IOU, tta: bool = False,
+                 merge: tuple | None = None, passes: tuple = (1.0,)) -> dict:
+    """Détection sur une image entière : échelle donnée (gsd connu) ou estimée ; boîtes en pixels d'origine.
+
+    tta : ajoute une passe sur l'image en miroir horizontal (boîtes regroupées, score moyen des deux passes,
+    seuil appliqué après regroupement). merge : (max_union, max_gap) de merge_split, None = pas de fusion.
+    passes (v4) : multiplicateurs de l'échelle retenue ; plusieurs passes sont réunies par _union.
+    """
     info = {}
     if scale is None:
         scale, info = estimate_scale(session, rgb, threshold, cfg)
+    if len(passes) > 1:
+        bl, sl = [], []
+        for m in passes:
+            d = detect_frame(session, rgb, threshold, scale * m, cfg, nms_iou, tta, None, (1.0,))
+            bl.append(d["boxes"]); sl.append(d["scores"])
+        b, s = _union(bl, sl)
+        if merge is not None and len(b):
+            b, s = merge_split(b, s, *merge)
+        return {"boxes": b, "scores": s, "scale": scale, "scaleInfo": info}
     img = rgb if abs(scale - 1) < 0.02 else cv2.resize(
         rgb, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
-    b, s = detect_tiled(session, img, threshold, nms_iou)
+    if tta:
+        w = img.shape[1]
+        low = max(threshold / 2, CONF_MIN)
+        b1, s1 = detect_tiled(session, img, low, nms_iou)
+        b2, s2 = detect_tiled(session, np.ascontiguousarray(img[:, ::-1]), low, nms_iou)
+        if len(b2):
+            b2 = b2.copy(); b2[:, [0, 2]] = w - b2[:, [2, 0]]
+        b, s = _fuse([b1, b2], [s1, s2], 2)
+        k = s >= threshold
+        b, s = b[k], s[k]
+    else:
+        b, s = detect_tiled(session, img, threshold, nms_iou)
+    if merge is not None and len(b):
+        b, s = merge_split(b, s, *merge)
     return {"boxes": b / scale, "scores": s, "scale": scale, "scaleInfo": info}
 
 
@@ -227,6 +376,8 @@ class VideoTracker:
     spacing: list = field(default_factory=list)
     segments: int = 1
     last: dict = field(default_factory=dict)
+    next_id: int = 0                                     # v3 : identité stable de chaque piste
+    alias: dict = field(default_factory=dict)            # v3 : piste fusionnée -> piste gardée
 
     def _features(self, rgb):
         h, w = rgb.shape[:2]
@@ -309,6 +460,7 @@ class VideoTracker:
                 self.tracks[i]["cover"] += 1
         new = 0
         matched = {}
+        ids = [-1] * len(z)
         if len(known) and len(z):
             from scipy.optimize import linear_sum_assignment
             d = np.abs(z[:, None] - known[None])
@@ -323,16 +475,21 @@ class VideoTracker:
                     t["full"].append(complex(z[i]))
                 t["p"] = complex(np.mean(t["full"] if t["full"] else [o[1] for o in t["obs"]]))
                 t["score"] = max(t["score"], float(scores[i]))
+                ids[i] = t["id"]
             elif weak[i]:
                 continue
             else:
                 cover_new = 1
                 self.tracks.append({"p": complex(z[i]), "obs": [(k, complex(z[i]))], "cover": cover_new,
-                                    "score": float(scores[i]), "full": [] if partial[i] else [complex(z[i])]})
+                                    "score": float(scores[i]), "full": [] if partial[i] else [complex(z[i])],
+                                    "id": self.next_id})
+                ids[i] = self.next_id
+                self.next_id += 1
                 new += 1
         self._consolidate()
+        ids = [self.resolve(i) if i >= 0 else -1 for i in ids]
         self.last = {"frame": k, "status": status, "detections": int(len(z)), "newTracks": new,
-                     "uniqueTrees": self.count(), "gatePx": round(gate, 1)}
+                     "uniqueTrees": self.count(), "gatePx": round(gate, 1), "ids": ids}
         return self.last
 
     def _consolidate(self):
@@ -355,9 +512,15 @@ class VideoTracker:
             a["full"] += b["full"]
             a["p"] = complex(np.mean(a["full"] if a["full"] else [o[1] for o in a["obs"]]))
             a["cover"] = max(a["cover"], b["cover"]); a["score"] = max(a["score"], b["score"])
+            self.alias[b["id"]] = a["id"]
             gone.add(drop)
         if gone:
             self.tracks = [t for k, t in enumerate(self.tracks) if k not in gone]
+
+    def resolve(self, i: int) -> int:
+        while i in self.alias:
+            i = self.alias[i]
+        return i
 
     def confirmed(self, t) -> bool:
         views = len({o[0] for o in t["obs"]})
@@ -373,14 +536,25 @@ class VideoTracker:
 
 # --------------------------------------------------------------------------- branchement dans app/live
 @dataclass
-class ModelV2:
+class ModelV3:
     session: object
     threshold: float
     scale_cfg: ScaleConfig
+    tta: bool = False
+    merge: tuple | None = None
+    tracker_cfg: TrackerConfig = field(default_factory=TrackerConfig)
+    passes: tuple = (1.0,)                # v4 : multiplicateurs d'échelle des passes de détection
 
 
-def load_model(models_dir, threads: int, name: str = "couronnes_drone_v2") -> ModelV2:
-    """Charge l'ONNX v2 et sa fiche ; refuse un fichier dont l'empreinte ne correspond pas au modèle évalué."""
+ModelV4 = ModelV3
+ModelV2 = ModelV3                         # compatibilité avec le code écrit pour la v2
+
+
+def load_model(models_dir, threads: int, name: str = "couronnes_drone_v4") -> ModelV3:
+    """Charge l'ONNX et sa fiche ; refuse un fichier dont l'empreinte ne correspond pas au modèle évalué.
+    Les réglages v3 (augmentation au test, fusion des couronnes coupées, suivi) sont lus dans la fiche ; une fiche v2
+    (sans ces clés) donne exactement le comportement v2. v4 : candidats d'échelle (`echelle_candidats`) et passes
+    (`echelles_passes`) lus dans la fiche s'ils existent."""
     import hashlib
     import json
     from pathlib import Path
@@ -389,10 +563,17 @@ def load_model(models_dir, threads: int, name: str = "couronnes_drone_v2") -> Mo
     card = json.loads((models_dir / f"{name}.json").read_text(encoding="utf-8"))
     onnx = models_dir / f"{name}.onnx"
     if hashlib.sha256(onnx.read_bytes()).hexdigest() != card["sha256"]:
-        raise RuntimeError("Le fichier ONNX drone v2 ne correspond pas au modèle évalué.")
+        raise RuntimeError(f"Le fichier ONNX {name} ne correspond pas au modèle évalué.")
     so = ort.SessionOptions(); so.intra_op_num_threads = threads
     sess = ort.InferenceSession(str(onnx), sess_options=so, providers=["CPUExecutionProvider"])
-    return ModelV2(sess, float(card["seuil_score"]), ScaleConfig(target_px=float(card["cible_echelle_px"])))
+    sc = ScaleConfig(target_px=float(card["cible_echelle_px"]), refine=int(card.get("echelle_remesures", 0)))
+    if card.get("echelle_candidats"):
+        sc.candidates = tuple(float(c) for c in card["echelle_candidats"])
+    merge = card.get("fusion_couronnes_coupees")
+    tcfg = TrackerConfig(**card.get("suivi", {}))
+    return ModelV3(sess, float(card["seuil_score"]), sc, bool(card.get("tta_miroir", False)),
+                   (float(merge["max_union"]), float(merge["max_gap"])) if merge else None, tcfg,
+                   tuple(float(m) for m in card.get("echelles_passes", [1.0])))
 
 
 def to_crowns(det: dict) -> list[dict]:
@@ -438,13 +619,17 @@ def get_video(video_id: str) -> VideoSession:
     return v
 
 
-def process_video_frame(model: ModelV2, video: VideoSession, rgb: np.ndarray) -> dict:
+def process_video_frame(model: ModelV3, video: VideoSession, rgb: np.ndarray) -> dict:
     """Une image de vidéo : détection (échelle estimée à la première image puis réutilisée) et suivi."""
     import time
     with video.lock:
+        if video.tracker.frames == 0:
+            video.tracker.cfg = getattr(model, "tracker_cfg", TrackerConfig())
         if video.scale is None:
             video.scale, _ = estimate_scale(model.session, rgb, model.threshold, model.scale_cfg)
-        det = detect_frame(model.session, rgb, model.threshold, video.scale, model.scale_cfg)
+        det = detect_frame(model.session, rgb, model.threshold, video.scale, model.scale_cfg,
+                           tta=getattr(model, "tta", False), merge=getattr(model, "merge", None),
+                           passes=getattr(model, "passes", (1.0,)))
         st = video.tracker.update(rgb, det["boxes"], det["scores"])
         video.updated = time.time()
         return {"boxes": [{"box": [round(float(v), 1) for v in b], "score": round(float(s), 3)}

@@ -31,7 +31,7 @@ from PIL import Image, ImageOps
 
 from ..common.api_response import WorkerError
 from ..image_processing import yolo_crowns
-from . import drone_v2, geo, tree_state
+from . import drone_v4, geo, tree_state
 
 TARGET_GSD_M = 0.017
 CROWN_HEIGHT_M = 2.0            # hauteur supposée du centre des couronnes : un objet en hauteur est déplacé sur la photo,
@@ -529,7 +529,7 @@ def assign_flight_states(trees: list[dict]) -> dict:
 # --------------------------------------------------------------------------- traitement d'une image
 def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: FlightSession | None,
                   v2=None) -> dict:
-    """Détecte les couronnes d'une image ; le détecteur v2 (drone_v2.ModelV2) est utilisé quand il est chargé."""
+    """Détecte les couronnes d'une image ; le détecteur drone v4 (ou v2, même module) est utilisé quand il est chargé."""
     if model is None and v2 is None:
         raise WorkerError(503, "MODEL_UNAVAILABLE", "Le modèle YOLO n'est pas chargé.")
     t0 = time.perf_counter()
@@ -553,9 +553,9 @@ def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: Fl
                    else "Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
                         "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
     if v2 is not None:
-        det = drone_v2.detect_frame(v2.session, rgb, v2.threshold, scale=1.0 if frame.gsd_m else None,
-                                    cfg=v2.scale_cfg)
-        crowns = drone_v2.to_crowns(det)
+        det = drone_v4.detect_frame(v2.session, rgb, v2.threshold, scale=1.0 if frame.gsd_m else None,
+                                    cfg=v2.scale_cfg, tta=v2.tta, merge=v2.merge, passes=v2.passes)
+        crowns = drone_v4.to_crowns(det)
     else:
         crowns = detect_crowns(model, rgb)
     hs, ws = rgb.shape[:2]

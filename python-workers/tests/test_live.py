@@ -632,16 +632,16 @@ def test_parcel_tree_on_block_seam_is_kept_once(fake_satellite):
     assert abs(shifted - reference) <= 3, (shifted, reference)
 
 
-def test_process_frame_uses_drone_v2_when_loaded(monkeypatch):
-    from app.live import drone_v2
+def test_process_frame_uses_drone_detector_when_loaded(monkeypatch):
+    from app.live import drone_v4
     calls = {}
 
-    def fake_detect(session, rgb, threshold, scale=None, cfg=None):
+    def fake_detect(session, rgb, threshold, scale=None, cfg=None, **kw):
         calls["scale"] = scale
         return {"boxes": np.array([[10.0, 10.0, 50.0, 50.0]]), "scores": np.array([0.9]), "scale": 1.0}
-    monkeypatch.setattr(drone_v2, "detect_frame", fake_detect)
+    monkeypatch.setattr(drone_v4, "detect_frame", fake_detect)
     monkeypatch.setattr(drone, "detect_crowns", lambda *a: pytest.fail("la v1 ne doit pas servir"))
-    v2 = drone_v2.ModelV2(object(), 0.5, drone_v2.ScaleConfig())
+    v2 = drone_v4.ModelV3(object(), 0.5, drone_v4.ScaleConfig())
     frame = drone.Frame(np.zeros((200, 300, 3), np.uint8), None, None, None)
     r = drone.process_frame(None, frame, None, v2)
     assert r["count"] == 1 and calls["scale"] is None          # résolution inconnue : échelle estimée
