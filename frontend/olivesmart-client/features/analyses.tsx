@@ -218,6 +218,7 @@ export function AnalysisDetailPage() {
                     ["Période", `${formatDate(j.dateFrom)} – ${formatDate(j.dateTo)}`],
                     ["Demandée le", formatDateTime(j.createdAt)],
                     ["Identifiant", j.jobId],
+                    ...(j.statusMessage ? ([["Résultat", j.statusMessage]] as [string, string][]) : []),
                   ]}
                 />
               </CardContent>
