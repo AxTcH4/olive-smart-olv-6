@@ -3,7 +3,7 @@
 import { CalendarRange, Play, Square } from "lucide-react";
 import { useMemo, useRef, useState } from "react";
 import { DataTable, ErrorAlert } from "@/components/common";
-import { SatelliteMap } from "@/components/live";
+import { PlaceSearch, SatelliteMap } from "@/components/live";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -204,6 +204,7 @@ export function CompareMode() {
           recherchées dans les archives de la carte satellite (Esri Wayback),
           puis les oliviers des deux dates sont comparés.
         </p>
+        <PlaceSearch onGo={setFlyTo} />
         <SatelliteMap
           drawing
           parcel={parcel}

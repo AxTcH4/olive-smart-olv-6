@@ -4,7 +4,6 @@ import {
   CalendarRange,
   Download,
   LocateFixed,
-  MapPinned,
   Play,
   Plane,
   Satellite,
@@ -18,7 +17,7 @@ import {
   PageHeader,
   StatusBadge,
 } from "@/components/common";
-import { SatelliteMap, STATE_COLORS } from "@/components/live";
+import { PlaceSearch, SatelliteMap, STATE_COLORS } from "@/components/live";
 import { useQuery } from "@/hooks/use-query";
 import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
@@ -97,7 +96,6 @@ export function LiveDetectionPage() {
 }
 
 // --------------------------------------------------------------------------------------------- carte satellite
-const DEMO_ORCHARD = { lat: 33.8884, lon: -5.4228, zoom: 17 };
 
 type RunStatus = "running" | "done" | "stopped" | "error";
 
@@ -277,14 +275,7 @@ function SatelliteMode() {
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setFlyTo({ ...DEMO_ORCHARD, key: Date.now() })}
-            title="Verger survolé par le drone d’OliveTreeCrownsDb, près de Meknès"
-          >
-            <MapPinned /> Verger de Meknès
-          </Button>
+          <PlaceSearch onGo={setFlyTo} />
           <Button
             size="sm"
             variant="outline"

@@ -10,3 +10,4 @@ export const SatelliteMap = dynamic(() => import("./satellite-map"), {
 });
 
 export { STATE_COLORS } from "./colors";
+export { PlaceSearch, type PlaceTarget } from "./place-search";
