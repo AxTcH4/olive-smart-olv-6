@@ -92,6 +92,21 @@ class SecurityAndMetricsTest {
     }
 
     @Test
+    void pendant_une_requete_le_jeton_de_l_utilisateur_est_relaye() {
+        org.springframework.mock.web.MockHttpServletRequest request = new org.springframework.mock.web.MockHttpServletRequest();
+        request.addHeader(HttpHeaders.AUTHORIZATION, "Bearer jeton-utilisateur");
+        org.springframework.web.context.request.RequestContextHolder.setRequestAttributes(
+                new org.springframework.web.context.request.ServletRequestAttributes(request));
+        try {
+            RequestTemplate template = new RequestTemplate();
+            new ServiceTokenInterceptor(serviceTokenProvider).apply(template);
+            assertThat(template.headers().get(HttpHeaders.AUTHORIZATION)).containsExactly("Bearer jeton-utilisateur");
+        } finally {
+            org.springframework.web.context.request.RequestContextHolder.resetRequestAttributes();
+        }
+    }
+
+    @Test
     void sante_et_metriques_prometheus_ouvertes_sans_jeton() throws Exception {
         mvc.perform(get("/actuator/health")).andExpect(status().isOk());
         mvc.perform(get("/actuator/prometheus"))

@@ -68,7 +68,7 @@ class AnalysisRequestedMessagingTest {
         assertThat(event.eventId()).isNotNull();
         assertThat(event.occurredAt()).isNotNull();
         assertThat(event.payload()).isEqualTo(new AnalysisRequestedPayload(job.getId(), job.getParcelId(),
-                job.getDateFrom(), job.getDateTo()));
+                job.getDateFrom(), job.getDateTo(), Map.of()));
     }
 
     @Test
@@ -110,6 +110,19 @@ class AnalysisRequestedMessagingTest {
 
         verify(jobService).fail(job.getId(), "USER_SERVICE_UNAVAILABLE", "down");
         verify(orchestrator, never()).run(any(), any());
+    }
+
+    @Test
+    void la_geometrie_transportee_par_l_evenement_evite_de_relire_la_parcelle() throws Exception {
+        when(jobService.findOptional(job.getId())).thenReturn(java.util.Optional.of(job));
+        Map<String, Object> geometry = Map.of("type", "Polygon");
+        IntegrationEvent<AnalysisRequestedPayload> event = IntegrationEvent.of(IntegrationEvent.ANALYSIS_REQUESTED, job.getId(),
+                new AnalysisRequestedPayload(job.getId(), job.getParcelId(), job.getDateFrom(), job.getDateTo(), geometry));
+
+        listener.onAnalysisRequested(new Message(jsonMapper.writeValueAsBytes(event), new MessageProperties()));
+
+        verify(jobService, never()).parcelGeometry(any());
+        verify(orchestrator).run(job.getId(), geometry);
     }
 
     @Test
