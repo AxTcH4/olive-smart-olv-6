@@ -84,7 +84,7 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `POST /live/drone/videos/{videoId}/frames` | octets JPEG/PNG (image de la vidéo) | couronnes de l'image, `uniqueTrees`, état du recalage |
 | `POST /live/drone/demo` | `{"maxFrames"?}` | rejoue un vol réel enregistré (`OLIVESMART_DRONE_DEMO_DIR`) : `start`, `frame`, `skipped`, `done` |
 | `GET /live/imagery-versions?lat&lon` | point WGS 84 | versions de la carte satellite (Esri Wayback) où l'image change en ce point, avec date de prise de vue et capteur |
-| `POST /live/parcel-comparison` | `{"geometry", "versions"?: [n1, n2], "dates"?: [d1, d2]}` | compare deux dates : `start`, `imagery`, `trees`, `alignment`, `done` (arbres disparus et à vérifier), `error` |
+| `POST /live/parcel-comparison` | `{"geometry", "versions"?: [n1, n2], "dates"?: [d1, d2], "mode"?: "defaut" \| "large"}` | compare deux dates : `start`, `imagery`, `trees`, `alignment`, `done` (arbres disparus et à vérifier), `error`. `"large"` (v7, facultatif) cherche plus de disparus : test neuf Pouilles rappel 0,74 / précision 0,71 (v4 0,32 / 0,74) ; Meknès précision 0,96, 0,34 fausse alerte pour 100 arbres |
 
 - **Image satellite** : tuiles Esri World Imagery au zoom 18 (environ 0,5 m/px), mises en cache sur disque. Ce n'est
   pas une image du jour : `imagery.metadata` (ou l'événement `metadata`, si le service d'Esri répond plus tard)

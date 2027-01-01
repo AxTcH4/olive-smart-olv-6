@@ -611,7 +611,10 @@ def _version_info(v: dict) -> dict:
 
 
 async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, versions: list[int] | None = None,
-                         dates: list[str] | None = None, siamese: SiameseModel | None = None) -> AsyncIterator[dict]:
+                         dates: list[str] | None = None, siamese: SiameseModel | None = None,
+                         mode: str = "defaut") -> AsyncIterator[dict]:
+    """mode « defaut » : décision v4 (compare.decide). mode « large » (opt-in, models/disparition_v7.json présent) :
+    recherche large v7 (disparition_v7.decide_v7), plus de candidats et un réseau de vignettes ; la v4 reste le défaut."""
     t_start = time.perf_counter()
     _, detector_name = parcel.detector_for(model)
     try:
@@ -663,6 +666,12 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
         found = {}
         weak_min = min(WEAK_VETO_CONF, _siamese_settings(siamese)[0]) if siamese_decides(siamese, model) \
             else WEAK_VETO_CONF
+        # mode « large » : détections faibles jusqu'à sat_yolo.WEAK_CONF (candidats v7) ; sans effet sur la part v4
+        from . import disparition_v7
+        large = mode == "large" and disparition_v7.card() is not None and siamese_decides(siamese, model) \
+            and is_esri(siamese)
+        if large:
+            weak_min = min(weak_min, sat_yolo.WEAK_CONF)
         for role, (img, cov, _) in images.items():
             found[role] = await run_in_threadpool(detect_all, img, context & cov, gsd, model, weak_min)
             yield {"type": "trees", "role": role, "count": int((_in(in_parcel, found[role][0])).sum())}
@@ -674,9 +683,46 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
         yield {"type": "alignment", "shiftM": {"east": round(shift["dx"] * gsd, 2), "north": round(-shift["dy"] * gsd, 2)},
                "method": shift["method"], "imageCorrelation": shift["imageCorrelation"],
                "matchedTrees": shift["matchedTrees"], "matchRate": shift["matchRate"], "ambiguous": shift["ambiguous"]}
+        ctx: dict = {}
+        if large:
+            t0 = time.perf_counter()
+            if shift["ambiguous"]:
+                # verger presque entièrement arraché : peu d'arbres à la date 2, votes d'appariement ambigus ; le
+                # décalage de la corrélation d'image est repris s'il est net (règle de la carte v7)
+                rescued = disparition_v7.rescue_shift(disparition_v7.card(), img_a, img_b, cov_a, cov_b, same,
+                                                      in_parcel, found["before"], found["after"], shift, gsd)
+                if rescued is not None:
+                    shift = rescued
+                    yield {"type": "alignment", "shiftM": {"east": round(shift["dx"] * gsd, 2),
+                                                           "north": round(-shift["dy"] * gsd, 2)},
+                           "method": shift["method"], "imageCorrelation": shift["imageCorrelation"],
+                           "matchedTrees": shift["matchedTrees"], "matchRate": shift["matchRate"],
+                           "ambiguous": False, "rescued": True}
+            if not shift["ambiguous"]:
+                # prises de vue voisines (vignettes du réseau v7, sans détection) : précédente et suivante
+                prev_v, next_v = disparition_v7.neighbours(available, before, after)
+                near = {}
+                for role, v in (("previous", prev_v), ("next", next_v)):
+                    if v is None:
+                        continue
+                    try:
+                        near[role] = await wayback.fetch_mosaic(v["releaseNum"], z, tx0, ty0, tx1, ty1)
+                    except WorkerError:
+                        continue
+                    cov_in = float(near[role][1][in_parcel].mean()) if in_parcel.any() else 0.0
+                    yield {"type": "imagery", "role": role, "version": _version_info(v), "coverage": round(cov_in, 3),
+                           "ms": round((time.perf_counter() - t0) * 1000)}
+                ctx = await run_in_threadpool(disparition_v7.neighbour_context, img_a, cov_a, eff_a, in_parcel, gsd,
+                                              near.get("previous"), near.get("next"))
+            detect_ms += round((time.perf_counter() - t0) * 1000)
         t0 = time.perf_counter()
-        r = await run_in_threadpool(decide, img_a, img_b, cov_a, cov_b, same, in_parcel, found["before"],
-                                    found["after"], shift, gsd, model, siamese)
+        if large:
+            r = await run_in_threadpool(disparition_v7.decide_v7, img_a, img_b, cov_a, cov_b, same, in_parcel,
+                                        found["before"], found["after"], shift, gsd, model, siamese, ctx,
+                                        disparition_v7.region_of(clon, clat))
+        else:
+            r = await run_in_threadpool(decide, img_a, img_b, cov_a, cov_b, same, in_parcel, found["before"],
+                                        found["after"], shift, gsd, model, siamese)
         decision_ms = round((time.perf_counter() - t0) * 1000)
         cand, cs, moved, prob = r["points"], r["scores"], r["moved"], r["probability"]
         d_strong, d_weak, ratio, ratio_a = r["dStrong"], r["dWeak"], r["presenceAfter"], r["presenceBefore"]
@@ -698,7 +744,9 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                     "correlationPeak": round(float(r["correlationPeak"][i]), 3)
                     if np.isfinite(r["correlationPeak"][i]) else None,
                     "changeNetProbability": round(float(r["changeNetProbability"][i]), 3)
-                    if np.isfinite(r["changeNetProbability"][i]) else None}
+                    if np.isfinite(r["changeNetProbability"][i]) else None,
+                    **({"largeProbability": round(float(prob[i]), 3) if np.isfinite(prob[i]) else None,
+                        "alsoDefaultDecision": bool(r["v4Gone"][i])} if r["decision"] == "v7" else {})}
 
         disappeared = [item(i, "DISAPPEARED", k) for k, i in enumerate(np.flatnonzero(r["gone"]), 1)]
         to_verify = [item(i, "TO_VERIFY", k) for k, i in enumerate(np.flatnonzero(r["doubt"]), 1)]
@@ -731,7 +779,12 @@ async def compare_parcel(geometry: dict, model: sat_yolo.SatYolo | None = None, 
                            "matchToleranceM": round(r["tol"] * gsd, 2),
                            "shiftM": {"east": round(shift["dx"] * gsd, 2), "north": round(-shift["dy"] * gsd, 2)},
                            "alignmentAmbiguous": shift["ambiguous"],
-                           "decision": r["decision"], "changeThreshold": r["changeThreshold"]},
+                           "decision": r["decision"], "changeThreshold": r["changeThreshold"],
+                           "mode": "large" if large else "defaut",
+                           **({"region": r["region"], "screened": int(r["screened"].sum()),
+                               "alignmentRescued": bool(shift.get("rescued", False)),
+                               "previousImageUsed": "d0" in ctx, "nextImageChecked": "d3" in ctx}
+                              if r["decision"] == "v7" else {})},
                "timings": {"detectionMs": detect_ms, "decisionMs": decision_ms,
                            "totalMs": round((time.perf_counter() - t_start) * 1000)},
                "detector": detector_name}

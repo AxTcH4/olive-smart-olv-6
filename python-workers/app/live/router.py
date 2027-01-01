@@ -6,7 +6,7 @@ est trouvé, sans attendre la fin du calcul, et la requête garde l'en-tête Aut
 from __future__ import annotations
 
 import json
-from typing import Annotated, AsyncIterator
+from typing import Annotated, Literal, AsyncIterator
 
 from fastapi import APIRouter, Query, Request
 from fastapi.responses import StreamingResponse
@@ -58,6 +58,9 @@ class ParcelComparisonRequest(CamelModel):
     dates: list[Annotated[str, StringConstraints(pattern=r"^\d{4}-\d{2}-\d{2}$")]] | None = Field(
         None, min_length=2, max_length=2,
         description="Deux dates AAAA-MM-JJ : la prise de vue disponible la plus proche.")
+    mode: Literal["defaut", "large"] = Field(
+        "defaut", description="« defaut » : décision v4 ; « large » : recherche large v7 (plus d'arbres anciens "
+                              "examinés, réseau de vignettes), opt-in, si models/disparition_v7.json est installé.")
 
 
 @router.post("/parcel-comparison")
@@ -68,7 +71,7 @@ async def parcel_comparison(body: ParcelComparisonRequest, request: Request):
     entraîné pour le rendu Esri (le v2, du domaine WorldView-2 d'OQDS, ne transfère pas aux tuiles Wayback)."""
     model = getattr(request.app.state, "sat_yolo", None)
     events = compare.compare_parcel(body.geometry, model, body.versions, body.dates,
-                                    siamese=getattr(request.app.state, "siamese_esri", None))
+                                    siamese=getattr(request.app.state, "siamese_esri", None), mode=body.mode)
     return StreamingResponse(_ndjson(events), media_type=NDJSON,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})
 
