@@ -7,7 +7,6 @@ import {
   Leaf,
   ListChecks,
   LogOut,
-  Map as MapIcon,
   Menu,
   Radar,
   ShieldAlert,
@@ -30,7 +29,6 @@ import { useSession } from "./session";
 
 const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean }[] = [
   { href: "/direct", label: "Détection en direct", icon: Radar },
-  { href: "/parcelles", label: "Parcelles", icon: MapIcon },
   { href: "/analyses", label: "Analyse temporelle", icon: CalendarRange },
   { href: "/arbres", label: "Suivi des arbres", icon: TreeDeciduous },
   { href: "/risques", label: "Niveau de risque", icon: ShieldAlert },
@@ -95,7 +93,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex flex-1 flex-col lg:flex-row">
         <aside className="border-b bg-card lg:w-64 lg:shrink-0 lg:border-r lg:border-b-0">
           <div className="flex items-center justify-between p-4">
-            <Link href="/parcelles" className="flex items-center gap-2 text-lg font-semibold">
+            <Link href="/direct" className="flex items-center gap-2 text-lg font-semibold">
               <Leaf className="size-5 text-primary" /> OliveSmart
             </Link>
             <Button

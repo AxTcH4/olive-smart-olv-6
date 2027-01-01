@@ -32,7 +32,7 @@ export function LoginPage() {
       await api.auth.login(email, password);
       reset();
       session.refresh();
-      router.push("/parcelles");
+      router.push("/direct");
     } catch (error) {
       setFailure(error);
     }
@@ -59,7 +59,7 @@ export function LoginPage() {
                   variant="outline"
                   onClick={() => {
                     session.refresh();
-                    router.push("/parcelles");
+                    router.push("/direct");
                   }}
                 >
                   Vérifier la session

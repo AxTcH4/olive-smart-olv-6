@@ -30,8 +30,6 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { useQuery } from "@/hooks/use-query";
-import { api } from "@/lib/api";
 import {
   detectParcel,
   type ImageryMetadata,
@@ -128,11 +126,7 @@ function SatelliteMode() {
     zoom?: number;
     key: number;
   } | null>(null);
-  const [mapKey, setMapKey] = useState(0);
   const abort = useRef<AbortController | null>(null);
-  const parcels = useQuery(api.supports.parcels ? "parcels" : null, () =>
-    api.parcels.list(),
-  );
 
   const run = async (geometry: PolygonGeometry) => {
     abort.current?.abort();
@@ -221,15 +215,6 @@ function SatelliteMode() {
     if (geometry && autoRun) void run(geometry);
   };
 
-  const loadSavedParcel = (id: string) => {
-    const p = parcels.data?.find((x) => x.id === id);
-    if (!p) return;
-    setParcel(p.geometry);
-    setFlyTo(null); // sinon la carte recréée repartirait vers le dernier point visé au lieu de la parcelle
-    setMapKey((k) => k + 1); // redraws the map with the saved outline, still editable
-    void run(p.geometry);
-  };
-
   const select = (id: string) => {
     setSelected(id);
     const item =
@@ -280,20 +265,6 @@ function SatelliteMode() {
           >
             <LocateFixed /> Ma position
           </Button>
-          {api.supports.parcels && (parcels.data?.length ?? 0) > 0 && (
-            <NativeSelect
-              className="h-8 w-56"
-              value=""
-              onChange={(e) => loadSavedParcel(e.target.value)}
-            >
-              <NativeSelectOption value="">Mes parcelles…</NativeSelectOption>
-              {parcels.data?.map((p) => (
-                <NativeSelectOption key={p.id} value={p.id}>
-                  {p.name}
-                </NativeSelectOption>
-              ))}
-            </NativeSelect>
-          )}
           <label className="ml-auto flex items-center gap-2 text-sm text-muted-foreground">
             <input
               type="checkbox"
@@ -304,7 +275,6 @@ function SatelliteMode() {
           </label>
         </div>
         <SatelliteMap
-          key={mapKey}
           drawing
           parcel={parcel}
           onParcelChange={onParcelChange}
@@ -366,7 +336,7 @@ export function Legend({ withGaps = true }: { withGaps?: boolean }) {
         <span key={i.key} className="inline-flex items-center gap-1.5">
           <span
             className={cn(
-              "inline-block size-3 rounded-full border-2",
+              "inline-block size-3 border-2",
               i.key === "MISSING" && "border-dashed",
             )}
             style={{
