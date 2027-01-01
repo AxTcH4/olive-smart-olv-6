@@ -297,7 +297,7 @@ function SatelliteMode() {
           <p className="text-sm text-muted-foreground">
             {parcel
               ? "Modifiez le contour pour relancer la détection."
-              : "Dessinez la parcelle avec l’outil rectangle ou polygone, en haut à gauche de la carte."}
+              : "Dessinez la parcelle en haut à gauche de la carte : rectangle (carré), ou polygone libre (icône à plusieurs côtés) en cliquant autant de points que vous voulez, puis double-clic pour fermer. Les points se déplacent ensuite avec l’outil d’édition."}
           </p>
         </div>
         <Legend />

@@ -100,7 +100,8 @@ export default function SatelliteMap({
         weight: 2,
         fillOpacity: 0.05,
       });
-      instance.pm.setGlobalOptions({ allowSelfIntersection: false });
+      // Polygone libre : autant de points que voulu, terminé par un double-clic (ou un clic sur le premier point).
+      instance.pm.setGlobalOptions({ allowSelfIntersection: false, finishOn: "dblclick", snappable: true });
       instance.pm.addControls({
         position: "topleft",
         drawMarker: false,
