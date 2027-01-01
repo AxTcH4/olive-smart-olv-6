@@ -553,13 +553,13 @@ def _replay_events(monkeypatch, tmp_path, process):
 
 def test_replay_skips_unreadable_photo(monkeypatch, tmp_path):
     fake = {"detectionMs": 5, "count": 0, "boxes": [], "georeferenced": False}
-    events = _replay_events(monkeypatch, tmp_path, lambda model, frame, session: dict(fake))
+    events = _replay_events(monkeypatch, tmp_path, lambda model, frame, session, v2=None: dict(fake))
     assert [e["type"] for e in events] == ["start", "skipped", "frame", "done"]
     assert events[-1]["frames"] == 1 and events[-1]["skipped"] == 1
 
 
 def test_replay_always_ends_with_an_event(monkeypatch, tmp_path):
-    def boom(model, frame, session):
+    def boom(model, frame, session, v2=None):
         raise RuntimeError("panne")
     events = _replay_events(monkeypatch, tmp_path, boom)
     assert events[-1]["type"] == "error" and events[-1]["code"] == "REPLAY_FAILED"
@@ -630,3 +630,31 @@ def test_parcel_tree_on_block_seam_is_kept_once(fake_satellite):
     # avec : au plus quelques doublons aux coins où quatre blocs se touchent (décalage exagéré dans les deux axes)
     reference, shifted = count(0.0), count(2.5)
     assert abs(shifted - reference) <= 3, (shifted, reference)
+
+
+def test_process_frame_uses_drone_v2_when_loaded(monkeypatch):
+    from app.live import drone_v2
+    calls = {}
+
+    def fake_detect(session, rgb, threshold, scale=None, cfg=None):
+        calls["scale"] = scale
+        return {"boxes": np.array([[10.0, 10.0, 50.0, 50.0]]), "scores": np.array([0.9]), "scale": 1.0}
+    monkeypatch.setattr(drone_v2, "detect_frame", fake_detect)
+    monkeypatch.setattr(drone, "detect_crowns", lambda *a: pytest.fail("la v1 ne doit pas servir"))
+    v2 = drone_v2.ModelV2(object(), 0.5, drone_v2.ScaleConfig())
+    frame = drone.Frame(np.zeros((200, 300, 3), np.uint8), None, None, None)
+    r = drone.process_frame(None, frame, None, v2)
+    assert r["count"] == 1 and calls["scale"] is None          # résolution inconnue : échelle estimée
+    assert "estimée" in r["warning"]
+
+
+def test_video_frame_unknown_video_is_404():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as client:
+        r = client.post("/live/drone/videos/inconnue/frames", content=b"x")
+        assert r.status_code in (404, 503)
+        if client.app.state.yolo_v2 is not None:
+            assert r.status_code == 404
+            vid = client.post("/live/drone/videos").json()["data"]["videoId"]
+            assert vid

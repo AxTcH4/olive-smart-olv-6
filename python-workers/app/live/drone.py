@@ -31,7 +31,7 @@ from PIL import Image, ImageOps
 
 from ..common.api_response import WorkerError
 from ..image_processing import yolo_crowns
-from . import geo, tree_state
+from . import drone_v2, geo, tree_state
 
 TARGET_GSD_M = 0.017
 CROWN_HEIGHT_M = 2.0            # hauteur supposée du centre des couronnes : un objet en hauteur est déplacé sur la photo,
@@ -527,8 +527,10 @@ def assign_flight_states(trees: list[dict]) -> dict:
 
 
 # --------------------------------------------------------------------------- traitement d'une image
-def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: FlightSession | None) -> dict:
-    if model is None:
+def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: FlightSession | None,
+                  v2=None) -> dict:
+    """Détecte les couronnes d'une image ; le détecteur v2 (drone_v2.ModelV2) est utilisé quand il est chargé."""
+    if model is None and v2 is None:
         raise WorkerError(503, "MODEL_UNAVAILABLE", "Le modèle YOLO n'est pas chargé.")
     t0 = time.perf_counter()
     rgb, scale = frame.rgb, 1.0
@@ -547,9 +549,15 @@ def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: Fl
         else:                                           # image gardée telle quelle : ses pixels, son échelle
             gsd_model = frame.gsd_m
     else:
-        warning = ("Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
-                   "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
-    crowns = detect_crowns(model, rgb)
+        warning = ("Résolution au sol inconnue : l'échelle de l'image est estimée automatiquement." if v2 is not None
+                   else "Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
+                        "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
+    if v2 is not None:
+        det = drone_v2.detect_frame(v2.session, rgb, v2.threshold, scale=1.0 if frame.gsd_m else None,
+                                    cfg=v2.scale_cfg)
+        crowns = drone_v2.to_crowns(det)
+    else:
+        crowns = detect_crowns(model, rgb)
     hs, ws = rgb.shape[:2]
     for c in crowns:
         x1, y1, x2, y2 = c["box"]

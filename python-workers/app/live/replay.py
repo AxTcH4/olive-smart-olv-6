@@ -45,7 +45,7 @@ def _preview(rgb: np.ndarray) -> str:
     return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
 
 
-async def replay(model, max_frames: int | None) -> AsyncIterator[dict]:
+async def replay(model, max_frames: int | None, v2=None) -> AsyncIterator[dict]:
     """Rejoue le vol ; une photo illisible est sautée (événement skipped) sans arrêter le vol. Le flux se termine
     toujours par done ou error."""
     try:
@@ -56,7 +56,7 @@ async def replay(model, max_frames: int | None) -> AsyncIterator[dict]:
         for k, path in enumerate(photos, 1):
             try:
                 frame = await run_in_threadpool(drone.read_frame, path.read_bytes())
-                result = await run_in_threadpool(drone.process_frame, model, frame, session)
+                result = await run_in_threadpool(drone.process_frame, model, frame, session, v2)
                 preview = await run_in_threadpool(_preview, frame.rgb)
             except (WorkerError, OSError) as exc:
                 if isinstance(exc, WorkerError) and exc.code == "MODEL_UNAVAILABLE":

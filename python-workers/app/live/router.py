@@ -16,7 +16,7 @@ from starlette.concurrency import run_in_threadpool
 from .. import config
 from ..common.api_response import WorkerError, success
 from ..common.schemas import CamelModel
-from . import compare, drone, parcel, replay, wayback
+from . import compare, drone, drone_v2, parcel, replay, wayback
 
 router = APIRouter(prefix="/live", tags=["Détection en direct"])
 
@@ -100,8 +100,38 @@ async def drone_frame(request: Request, flight_id: str | None = Query(None, alia
         raise WorkerError(413, "IMAGE_TOO_LARGE", "Image trop volumineuse (40 Mo maximum).")
     session = drone.get_session(flight_id) if flight_id else None
     frame = await run_in_threadpool(drone.read_frame, data, lat, lon, height_m, yaw_deg, gsd_cm)
-    result = await run_in_threadpool(drone.process_frame, request.app.state.yolo, frame, session)
+    result = await run_in_threadpool(drone.process_frame, request.app.state.yolo, frame, session,
+                                    getattr(request.app.state, "yolo_v2", None))
     return success(f"{result['count']} couronne(s) détectée(s).", result)
+
+
+@router.post("/drone/videos")
+def start_video():
+    """Démarre une vidéo sans GPS : chaque arbre vu sur plusieurs images n'est compté qu'une fois."""
+    return success("Vidéo démarrée.", {"videoId": drone_v2.new_video().id})
+
+
+@router.post("/drone/videos/{video_id}/frames")
+async def video_frame(video_id: str, request: Request):
+    """Une image de la vidéo (corps : octets JPEG ou PNG) : couronnes de l'image et arbres uniques de la vidéo."""
+    model = getattr(request.app.state, "yolo_v2", None)
+    if model is None:
+        raise WorkerError(503, "MODEL_UNAVAILABLE", "Le détecteur drone v2 n'est pas chargé.")
+    try:
+        video = drone_v2.get_video(video_id)
+    except KeyError:
+        raise WorkerError(404, "VIDEO_NOT_FOUND", "Vidéo inconnue ou expirée.") from None
+    declared = request.headers.get("content-length")
+    if declared and declared.isdigit() and int(declared) > MAX_FRAME_BYTES:
+        raise WorkerError(413, "IMAGE_TOO_LARGE", "Image trop volumineuse (40 Mo maximum).")
+    data = await request.body()
+    if not data:
+        raise WorkerError(400, "EMPTY_IMAGE", "Aucune image reçue.")
+    if len(data) > MAX_FRAME_BYTES:
+        raise WorkerError(413, "IMAGE_TOO_LARGE", "Image trop volumineuse (40 Mo maximum).")
+    frame = await run_in_threadpool(drone.read_frame, data)
+    out = await run_in_threadpool(drone_v2.process_video_frame, model, video, frame.rgb)
+    return success(f"{out['count']} couronne(s), {out['uniqueTrees']} arbre(s) unique(s).", out)
 
 
 class DemoFlightRequest(CamelModel):
@@ -111,5 +141,6 @@ class DemoFlightRequest(CamelModel):
 @router.post("/drone/demo")
 async def demo_flight(body: DemoFlightRequest, request: Request):
     """Rejoue un vol de drone réel enregistré (photos JPEG avec GPS) comme s'il arrivait en direct."""
-    return StreamingResponse(_ndjson(replay.replay(request.app.state.yolo, body.max_frames)), media_type=NDJSON,
+    return StreamingResponse(_ndjson(replay.replay(request.app.state.yolo, body.max_frames,
+                                                           getattr(request.app.state, "yolo_v2", None))), media_type=NDJSON,
                              headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"})

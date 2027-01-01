@@ -1,0 +1,49 @@
+{
+ "nom": "couronnes_drone_v2",
+ "description": "YOLO11n affiné sur OliveTreeCrownsDb (Meknès) + ICAERUS Tree detected (Pouilles, 6 vols), copies « soleil bas » ; une classe : couronne d'olivier",
+ "sha256": "b4ec56cef3b0c40a5b88b6fefe72da682524f7d952de1241bc95ec439f91b1d8",
+ "seuil_score": 0.475,
+ "cible_echelle_px": 80.0,
+ "entree": "images 1x3x640x640, tuiles 912 x 608 recouvrement 320 (comme la v1)",
+ "choix": "seuil et cible d'échelle choisis sur la validation seulement (OTCDb val + vols ICAERUS 1 et 7)",
+ "validation": {
+  "seuil_0.475": {
+   "seuil": 0.475,
+   "meknes": {
+    "precision": 0.9791,
+    "rappel": 0.8406,
+    "f1": 0.9046
+   },
+   "pouilles": {
+    "precision": 0.9043,
+    "rappel": 0.9483,
+    "f1": 0.9258
+   },
+   "f1_moyen": 0.9152
+  },
+  "meknes_video_reconstituee_gsd_connu": {
+   "onnx": "outputs/video_drone_v2/modeles/v2n.onnx",
+   "seuil": 0.475,
+   "echelle": 1.0,
+   "vp": 946,
+   "fp": 37,
+   "fn": 41,
+   "precision": 0.9624,
+   "rappel": 0.9585,
+   "f1": 0.9604,
+   "secondes": 46
+  },
+  "suivi_meknes": {
+   "onnx": "outputs/video_drone_v2/modeles/v2n.onnx",
+   "seuil": 0.475,
+   "pas_images": 30,
+   "images": 49,
+   "segments": 3,
+   "arbres_uniques_comptes": 123,
+   "pistes_total": 125,
+   "verite": 120,
+   "erreur_relative": 0.025
+  }
+ },
+ "licence": "Poids dérivés d'Ultralytics YOLO11 (AGPL-3.0) ; données OliveTreeCrownsDb (CC BY 4.0) et Taal S.r.l. / ICAERUS Zenodo 13149720 (CC BY 4.0) : citer les deux"
+}
