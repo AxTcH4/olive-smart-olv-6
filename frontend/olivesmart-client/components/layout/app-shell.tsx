@@ -3,7 +3,6 @@
 import {
   CalendarRange,
   ClipboardList,
-  Database,
   Leaf,
   LayoutDashboard,
   ListChecks,
@@ -36,7 +35,6 @@ const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean }[] 
   { href: "/risques", label: "Niveau de risque", icon: ShieldAlert },
   { href: "/inspections/candidats", label: "Arbres à inspecter", icon: ListChecks },
   { href: "/inspections/missions", label: "Missions d’inspection", icon: ClipboardList },
-  { href: "/donnees-de-reference", label: "Données de référence", icon: Database },
   { href: "/profil", label: "Profil", icon: UserRound },
   { href: "/administration/utilisateurs", label: "Administration des utilisateurs", icon: Users, admin: true },
 ];
