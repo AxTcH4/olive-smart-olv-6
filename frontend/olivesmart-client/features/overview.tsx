@@ -31,22 +31,7 @@ import {
 import { useQuery } from "@/hooks/use-query";
 import { api } from "@/lib/api";
 import { formatDate, formatNumber } from "@/lib/labels";
-import type { PolygonGeometry } from "@/types/domain";
-
-/** Surface d'un polygone en hectares (approximation sphérique, suffisante à l'échelle d'une parcelle). */
-function areaHa(geometry: PolygonGeometry): number {
-  const ring = geometry.coordinates[0] ?? [];
-  if (ring.length < 4) return 0;
-  const R = 6_371_008.8;
-  const rad = Math.PI / 180;
-  let sum = 0;
-  for (let i = 0; i < ring.length - 1; i++) {
-    const [lon1, lat1] = ring[i];
-    const [lon2, lat2] = ring[i + 1];
-    sum += (lon2 - lon1) * rad * (2 + Math.sin(lat1 * rad) + Math.sin(lat2 * rad));
-  }
-  return Math.abs((sum * R * R) / 2) / 10_000;
-}
+import { areaHa } from "@/lib/geo";
 
 /** Compte renvoyé par un service ; null si le service ne répond pas (la page reste utilisable). */
 async function count<T>(load: () => Promise<T[]>): Promise<number | null> {
@@ -156,8 +141,8 @@ export function OverviewPage() {
                       <td className="px-3 py-2 tabular-nums">{formatNumber(Math.round(p.areaHa * 100) / 100)} ha</td>
                       <td className="px-3 py-2">{formatDate(p.createdAt)}</td>
                       <td className="px-3 py-2 text-right">
-                        <Link href={`/direct?parcelle=${encodeURIComponent(p.id)}`} className={linkClass}>
-                          Détecter les oliviers
+                        <Link href={`/parcelles/${encodeURIComponent(p.id)}`} className={linkClass}>
+                          Ouvrir la parcelle
                         </Link>
                       </td>
                     </tr>

@@ -117,12 +117,15 @@ export default function LeafletMap({ shapes, points, editable, className }: Leaf
         .addTo(group);
     });
     points?.forEach((point) => {
-      L.circleMarker([point.latitude, point.longitude], {
-        radius: 8,
-        color: "#ffffff",
-        weight: 2,
-        fillColor: point.color ?? STROKE,
-        fillOpacity: 1,
+      // Arbre dessiné en carré, comme dans la détection en direct.
+      L.marker([point.latitude, point.longitude], {
+        icon: L.divIcon({
+          className: "",
+          html: `<span style="display:block;width:9px;height:9px;background:${point.color ?? STROKE};border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)"></span>`,
+          iconSize: [9, 9],
+          iconAnchor: [4.5, 4.5],
+        }),
+        keyboard: false,
         pmIgnore: true,
       })
         .bindTooltip(text(point.label))

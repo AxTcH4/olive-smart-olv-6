@@ -59,7 +59,8 @@ export function StatusBadge<T extends string>({
 }) {
   const { label, tone } = labels[value];
   return (
-    <Badge variant="outline" className={cn("whitespace-nowrap", tones[tone])}>
+    <Badge variant="outline" className={cn("gap-1.5 rounded-none whitespace-nowrap", tones[tone])}>
+      <span aria-hidden className="size-1.5 shrink-0 bg-current" />
       {label}
     </Badge>
   );
