@@ -8,7 +8,8 @@ import cv2
 import numpy as np
 import rasterio
 from pydantic import conlist, field_validator
-from shapely.geometry import Point
+from shapely.geometry import Point, Polygon
+from shapely.strtree import STRtree
 
 from ..common import job_store, raster
 from ..common.api_response import WorkerError
@@ -16,6 +17,9 @@ from ..common.schemas import AcquisitionRef, CamelModel, Geometry, ObservationBa
 from . import imagery, opencv_crowns, yolo_crowns
 
 DRONE_MAX_GSD_M = 0.05
+# Deux couronnes qui se recouvrent plus que ça sont le même arbre vu deux fois (bord de tuile, double détection).
+# Tree Tracking refuse un lot au-delà de 0,8 ; on retire les doublons avant, en gardant la plus grande couronne.
+DUPLICATE_IOU = 0.5
 
 
 class ProcessingJobRequest(CamelModel):
@@ -82,6 +86,7 @@ def process(job_id: UUID, request: ProcessingJobRequest, yolo: yolo_crowns.YoloM
             internal.append({"observationId": str(obs_id), "x": float(x), "y": float(y),
                              "crownArea": area_m2, "exgMean": exg_mean})
 
+        observations, internal = _drop_duplicates(observations, internal)
         if not observations:
             warnings.append(f"Acquisition {acq.acquisition_id} ({acq.acquisition_date}) : aucune couronne détectée.")
         batches.append(ObservationBatch(
@@ -144,3 +149,27 @@ def _detect(info: raster.RasterInfo, parcel, yolo):
                       f"Résolution de {info.gsd_m:.2f} m/px : aucune méthode ne détecte des couronnes de 3 à 6 m à cette "
                       f"échelle (méthode OpenCV : {lo}-{hi} m/px ; YOLO : images drone d'environ 1,7 cm/px). "
                       "Une image Sentinel-2 (10 m/px) ne permet pas de distinguer les oliviers un par un.")
+
+
+def _drop_duplicates(observations: list[dict], internal: list[dict]) -> tuple[list[dict], list[dict]]:
+    """Retire les couronnes en double (IoU > DUPLICATE_IOU avec une couronne plus grande déjà gardée)."""
+    if len(observations) < 2:
+        return observations, internal
+    polygons = [Polygon(o["crownGeometry"]["coordinates"][0]) for o in observations]
+    order = sorted(range(len(polygons)), key=lambda i: -polygons[i].area)
+    tree = STRtree(polygons)
+    dropped: set[int] = set()
+    for i in order:
+        if i in dropped:
+            continue
+        for j in tree.query(polygons[i]):
+            j = int(j)
+            if j == i or j in dropped or polygons[j].area > polygons[i].area:
+                continue
+            union = polygons[i].union(polygons[j]).area
+            if union > 0 and polygons[i].intersection(polygons[j]).area / union > DUPLICATE_IOU:
+                dropped.add(j)
+    if not dropped:
+        return observations, internal
+    keep = [k for k in range(len(observations)) if k not in dropped]
+    return [observations[k] for k in keep], [internal[k] for k in keep]
