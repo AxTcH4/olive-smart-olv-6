@@ -20,6 +20,7 @@ d'inspection. Ces états sont des priorités d'inspection, pas un diagnostic : l
 - [Reproduire les modèles](#reproduire-les-modèles)
 - [Données et crédits](#données-et-crédits)
 - [Équipe](#équipe)
+- [Licence](#licence)
 
 ## Démarrage rapide
 
@@ -293,3 +294,8 @@ Versions : Python 3.12, PyTorch 2.15 (CUDA, RTX 4060), scikit-learn 1.9.1, ONNX 
 - Abderrahmane Techa : https://github.com/AxTcH4
 - Salma Nazih : https://github.com/salmanazih
 - Yassine Gartite : https://github.com/Yagashirag77
+
+## Licence
+
+Code sous licence MIT, voir [LICENSE](LICENSE). Les images satellite affichées restent la propriété de leurs
+fournisseurs (voir [Données et crédits](#données-et-crédits)) et ne sont pas couvertes par cette licence.
