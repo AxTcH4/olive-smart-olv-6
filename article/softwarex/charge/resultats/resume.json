@@ -1,0 +1,152 @@
+[
+ {
+  "plan": "arbres",
+  "users": 10,
+  "plateau_s": 121,
+  "requests": 1242,
+  "rps": 10.3,
+  "mean_ms": 964.7,
+  "p50_ms": 941,
+  "p95_ms": 1095,
+  "p99_ms": 1153,
+  "max_ms": 1191,
+  "failed_assertions": 268,
+  "http_errors": 0,
+  "per_route": {
+   "GET /api/parcels/{id}/trees": {
+    "n": 1242,
+    "mean_ms": 964.7,
+    "p95_ms": 1095
+   }
+  }
+ },
+ {
+  "plan": "arbres",
+  "users": 50,
+  "plateau_s": 124,
+  "requests": 1239,
+  "rps": 10.0,
+  "mean_ms": 4837.3,
+  "p50_ms": 4843,
+  "p95_ms": 4952,
+  "p99_ms": 4968,
+  "max_ms": 5003,
+  "failed_assertions": 1239,
+  "http_errors": 0,
+  "per_route": {
+   "GET /api/parcels/{id}/trees": {
+    "n": 1239,
+    "mean_ms": 4837.3,
+    "p95_ms": 4952
+   }
+  }
+ },
+ {
+  "plan": "lecture",
+  "users": 10,
+  "plateau_s": 120,
+  "requests": 187276,
+  "rps": 1562.3,
+  "mean_ms": 6.3,
+  "p50_ms": 6,
+  "p95_ms": 9,
+  "p99_ms": 11,
+  "max_ms": 24,
+  "failed_assertions": 0,
+  "http_errors": 0,
+  "per_route": {
+   "GET /api/inspections/candidates": {
+    "n": 46820,
+    "mean_ms": 7.2,
+    "p95_ms": 10
+   },
+   "GET /api/parcels": {
+    "n": 46817,
+    "mean_ms": 6.2,
+    "p95_ms": 9
+   },
+   "GET /api/parcels/{id}": {
+    "n": 46820,
+    "mean_ms": 6.1,
+    "p95_ms": 8
+   },
+   "GET /api/users/me": {
+    "n": 46819,
+    "mean_ms": 5.8,
+    "p95_ms": 8
+   }
+  }
+ },
+ {
+  "plan": "lecture",
+  "users": 50,
+  "plateau_s": 180,
+  "requests": 444228,
+  "rps": 2469.9,
+  "mean_ms": 20.2,
+  "p50_ms": 23,
+  "p95_ms": 31,
+  "p99_ms": 40,
+  "max_ms": 120,
+  "failed_assertions": 0,
+  "http_errors": 0,
+  "per_route": {
+   "GET /api/inspections/candidates": {
+    "n": 111055,
+    "mean_ms": 7.8,
+    "p95_ms": 10
+   },
+   "GET /api/parcels": {
+    "n": 111057,
+    "mean_ms": 24.4,
+    "p95_ms": 32
+   },
+   "GET /api/parcels/{id}": {
+    "n": 111057,
+    "mean_ms": 24.3,
+    "p95_ms": 32
+   },
+   "GET /api/users/me": {
+    "n": 111059,
+    "mean_ms": 24.1,
+    "p95_ms": 31
+   }
+  }
+ },
+ {
+  "plan": "lecture",
+  "users": 100,
+  "plateau_s": 180,
+  "requests": 442082,
+  "rps": 2457.6,
+  "mean_ms": 40.6,
+  "p50_ms": 48,
+  "p95_ms": 64,
+  "p99_ms": 92,
+  "max_ms": 242,
+  "failed_assertions": 0,
+  "http_errors": 0,
+  "per_route": {
+   "GET /api/inspections/candidates": {
+    "n": 110523,
+    "mean_ms": 7.9,
+    "p95_ms": 10
+   },
+   "GET /api/parcels": {
+    "n": 110519,
+    "mean_ms": 51.7,
+    "p95_ms": 67
+   },
+   "GET /api/parcels/{id}": {
+    "n": 110514,
+    "mean_ms": 51.6,
+    "p95_ms": 67
+   },
+   "GET /api/users/me": {
+    "n": 110526,
+    "mean_ms": 51.3,
+    "p95_ms": 67
+   }
+  }
+ }
+]

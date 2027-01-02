@@ -1,0 +1,279 @@
+\documentclass[conference,a4paper]{IEEEtran}
+\usepackage[utf8]{inputenc}
+\usepackage[T1]{fontenc}
+\usepackage{graphicx,booktabs,amsmath,amssymb,array,xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{cite}
+\newcolumntype{L}[1]{>{\raggedright\arraybackslash}p{#1}}
+\setlength{\textfloatsep}{7pt plus 2pt minus 2pt}
+\setlength{\floatsep}{6pt plus 2pt minus 2pt}
+\setlength{\dbltextfloatsep}{7pt plus 2pt minus 2pt}
+\renewcommand{\arraystretch}{1.05}
+
+\begin{document}
+
+\title{OliveSmart: Region-Separated, Single-Read Evaluation of Olive Crown Disappearance Detection from Multi-Date Very-High-Resolution Imagery}
+
+\author{
+\IEEEauthorblockN{Salma Nazih}
+\IEEEauthorblockA{\'Ecole Marocaine des Sciences\\de l'Ing\'enieur (EMSI)\\Marrakesh, Morocco}
+\and
+\IEEEauthorblockN{Yassine Gartite}
+\IEEEauthorblockA{\'Ecole Marocaine des Sciences\\de l'Ing\'enieur (EMSI)\\Marrakesh, Morocco}
+\and
+\IEEEauthorblockN{Abderrahmane Techa}
+\IEEEauthorblockA{\'Ecole Marocaine des Sciences\\de l'Ing\'enieur (EMSI)\\Marrakesh, Morocco}
+\and
+\IEEEauthorblockN{Mohamed Lachgar}
+\IEEEauthorblockA{Cadi Ayyad University, ENS\\L2IS Laboratory\\Marrakesh, Morocco}
+}
+
+\maketitle
+
+\begin{abstract}
+Per-tree change-detection scores are often reported on splits where neighbouring trees fall on both sides, and from test sets read several times. On the OQDS dataset (WorldView-2, 0.5\,m, Apulia, Italy; 71\,586 olive trees, 2\,037 crowns that disappear by 2021), we compare classical baselines, Siamese and recurrent networks and classical models on identical patches, separating what was fixed in advance from what was explored afterwards. In the pre-specified comparison (test read once), a small Siamese CNN has the highest average precision (AP 0.220, chance 0.023). When training, validation and test are five whole regions separated by a 50\,m buffer, the Siamese~v2 falls from 0.486 on the original split to 0.26, and a reinforced version reaches 0.38; a logistic regression on the texture of the same patches does as well (0.41; difference $-0.03$ [$-0.10$, 0.06]). On an independent test of six new areas, read once, a network with a pre-trained encoder beats the best classical model (AP 0.892 vs.\ 0.832, +0.059 [0.007, 0.090]), whereas the same network trained from scratch does not. Transferred to web-map imagery, a wider detector reaches recall 0.74 [0.51, 0.90] and precision 0.71 on 80 new Apulian blocks and an alert precision of 0.96 on 20 Moroccan squares. Labels are proxies of apparent disappearance read from images, not plant-health diagnoses, and the labels of the last two tests were read by automatic image readers; the outputs are inspection priorities.
+\end{abstract}
+
+\begin{IEEEkeywords}
+olive trees, change detection, Siamese network, spatial validation, data leakage, remote sensing, inspection priority.
+\end{IEEEkeywords}
+
+\section{Introduction and Related Work}
+Inspecting every olive tree of a region is costly. A per-tree list of crowns that have \emph{disappeared} between two image dates lets inspectors start with the most likely cases. Three notions must stay distinct: the presence of a crown, its apparent disappearance between dates, and the actual condition of the tree; only the first two are observable in images, and an uprooted, pruned or occluded tree is not necessarily diseased.
+
+Siamese networks compare two inputs with shared weights~\cite{bromley} and are standard for change detection~\cite{daudt}, usually producing per-pixel maps; here the output is one score per tree. Recurrent models~\cite{lstm,gru} and temporal convolutions~\cite{bai} can read longer series, and CUSUM~\cite{page} or Isolation Forest~\cite{iforest} are common unsupervised baselines. Two evaluation issues make published scores hard to trust. First, neighbouring observations share soil, illumination and acquisition effects: random or adjacent-block splits inflate scores, and validation must be spatial~\cite{roberts,valavi}, a form of the leakage problem identified across machine-learning studies~\cite{kapoor}. Second, with rare positives, accuracy is uninformative and precision--recall measures are preferable~\cite{saito}.
+
+We ask three questions. (1) Does comparing image patches of two dates bring more than aggregated intensities, and does a network bring more than a classical model \emph{given the same patches}? (2) How much of the score survives when whole regions are held out? (3) Does the signal transfer to other images and places, including the web-map imagery used by the OliveSmart application and Moroccan orchards? The contribution is an evaluation protocol and its honest outcome, not a new architecture.
+
+\section{Data and Region-Separated Splitting}
+\subsection{Datasets}
+OQDS~\cite{oqds} provides, for 77\,086 trees of a 25\,km$^2$ sector of Brindisi province, a position and three WorldView-2 RGB acquisitions (2019, 2020, 2021) at 0.5\,m on a common grid. Its authors marked as positive every tree present in 2019 and absent later, by visual interpretation of the same images, without field checks; the label is therefore an \emph{apparent disappearance}, which we use as such (Fig.~\ref{fig:examples}). After removing duplicates and patches that are mostly black or outside the raster, 71\,956 trees remain; 370 are ambiguous (negative with a removal year, or positive without one) and excluded from scoring, leaving 71\,586 trees and 2\,037 positives (2.8\%). Table~\ref{tab:data} lists the two further test sources.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/examples.png}
+\caption{OQDS test patches (WorldView-2, 0.5\,m; yellow: the 16\,m patch seen by the model) with the Siamese~v2 score. The false positive shows a radiometric change with the trees still present; the false negative, a crown hidden by a neighbour.}
+\label{fig:examples}
+\end{figure}
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Sources. ``AI-read'': labels read by two or one automatic image readers, not by humans or in the field.}
+\label{tab:data}
+\setlength{\tabcolsep}{2.5pt}
+\begin{tabular}{@{}L{1.5cm}L{2.35cm}L{2.2cm}L{1.9cm}@{}}
+\toprule
+Source & Imagery & Units & Labels \\
+\midrule
+OQDS~\cite{oqds} & WorldView-2, 0.5\,m, 2019--2021 & 71\,586 trees, 2\,037 pos. & visual, by dataset authors \\
+Ortho-photos~\cite{sit} & aerial RGB, 0.5\,m (2013), 0.2\,m (2016--2023) & 24 areas, 2\,400 crowns & AI-read, one reader \\
+Web map~\cite{wayback} & Esri Wayback, 0.5\,m & 80 blocks (Apulia), 20 squares (Meknes) & AI-read, two blind readers \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Geometry and radiometry.} The grid is common, but not the content: at the same coordinates, the 2021 image is shifted from 2019 by a median of 4.6 to 7.6\,m depending on the region, i.e.\ 9 to 15 pixels for a 32-pixel patch. A label-free local co-registration reduces the median residual from 4.1--4.5 to 1.0 pixel in every region. Illumination also changes between dates: a tree can change appearance without disappearing (Fig.~\ref{fig:examples}, false positive).
+
+\subsection{From Adjacent Blocks to Separated Regions}
+The original split assigns 250\,m blocks to training, validation and test. Positives are highly clustered in a few blocks, and neighbouring blocks can fall in different sets, so 16\,m patches of test and training trees can overlap. We therefore also split the sector into five regions of about 2.5\,km by $k$-means on positions (Fig.~\ref{fig:split}). In fold $k$, region $k$ is the test set, region $k{+}1$ the validation set and the other three the training set; a 50\,m buffer, three patch widths, removes 452 to 805 trees between them. Each region is tested once, by models that never saw it.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/split_regions.pdf}
+\caption{Region-separated split of the 71\,586 OQDS trees. (a) The five regions; (b) fold 0, where whole regions form each set and a 50\,m buffer (red) is removed.}
+\label{fig:split}
+\end{figure}
+
+\section{Experimental Protocol}
+\subsection{Algorithms}
+Table~\ref{tab:arch} summarises the learned models. The \emph{initial Siamese} encodes 16\,m RGB patches of 2019 and 2021 with shared weights and classifies $[|z_a-z_b|, z_a\odot z_b]$. The \emph{Siamese~v2} uses 32-pixel patches, three convolution blocks with batch normalisation and a third term $z_b-z_a$. Temporal models reuse the v2 encoder on the three dates with a causal GRU, LSTM or TCN head; a test checks that changing the 2021 patch leaves the 2019 and 2020 outputs unchanged. Classical models (logistic regression, random forest, gradient boosting) receive either four intensity statistics per date or, in the region-separated study, descriptors of \emph{the same patches}: RGB means, deviations and deciles, texture (grey-level co-occurrence, gradient) and 2019--2021 differences.
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Learned models (ReLU; GAP: global average pooling).}
+\label{tab:arch}
+\setlength{\tabcolsep}{2pt}
+\begin{tabular}{@{}lL{1.25cm}L{3.9cm}r@{}}
+\toprule
+Model & Input & Body and head & Param. \\
+\midrule
+Initial Siamese & $2{\times}3{\times}16^2$ & Conv(16)--Pool--Conv(32)--GAP; $\to32\to1$ & 7\,201 \\
+Siamese v2 & $2{\times}3{\times}32^2$ & 3 blocks [Conv--BN--ReLU]$\times$2 (16, 32, 64); $\to64\to1$, dropout 0.3 & 84\,721 \\
+TCN (phase 1) & $4\times3$ & 2 causal residual blocks, 12 channels & 1\,081 \\
+CNN + GRU & $3{\times}3{\times}32^2$ & v2 encoder, GRU, softmax per date & 97\,459 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\subsection{Training}
+Networks use Adam ($10^{-3}$), a weighted binary cross-entropy ($\sqrt{n_-/n_+}$ for the v2), identical flips and rotations at all dates, at most 40 epochs with early stopping on validation AP (patience 7), and three seeds whose scores are averaged (five for the deployed v2). Variants of the v2 add a contrastive term to the loss, the co-registered 2021 image, a per-block photometric normalisation, or a strong illumination augmentation drawn independently per date (gain 0.75--1.3, contrast, gamma). The \emph{combined} v2 gathers the contrastive term, co-registration and strong augmentation. Epoch, variant and thresholds are always chosen on validation.
+
+\subsection{Metrics and Statistics}
+The main metric is the discrete average precision (AP), whose chance level is the prevalence; we also report ROC-AUC, precision and recall at the threshold fixed on validation, and the yield of an inspection \emph{budget} (the top 2\%, 5\% or 20\% ranked trees). 95\% confidence intervals come from 1\,000 bootstrap draws of 250\,m blocks, paired for differences, since trees of one block are not independent. A difference is called established only when its interval excludes zero.
+
+\subsection{Levels of Evidence}
+The \emph{pre-specified} phase fixed all choices on validation before reading the test once: its results are confirmatory. What was explored after that reading on the same test is reported as exploratory. The region-separated study retrains everything with a frozen protocol; it is our best internal estimate, but the sector was already known. Hence the two later tests on new images and places, each with its protocol, labels and model choice frozen before a single reading.
+
+\section{Results}
+\subsection{Pre-Specified Comparison}
+Table~\ref{tab:phase1} gives the confirmatory results on the original test. The initial Siamese has the best AP, ROC-AUC and F1 of the five pipelines; its AP interval, however, overlaps that of the TCN. At its threshold it raises 272 alerts, 82 of them correct, and misses 155 disappearances: it ranks trees for inspection but is not an autonomous detector. The TCN and Isolation Forest reach a higher recall at the cost of 18 to 37 inspections per disappearance found; the TCN score follows the intensity drop between dates, i.e.\ it confuses an acquisition change with a disappearance.
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Pre-specified comparison, original test (10\,205 trees, 237 disappearances), read once. 95\% CI over 250\,m blocks; P/R at the threshold fixed on validation; Alerts/TP: inspections per disappearance found.}
+\label{tab:phase1}
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccccr@{}}
+\toprule
+Method & ROC & AP [95\% CI] & P / R & TP / FP & Al./TP \\
+\midrule
+\textbf{Initial Siamese} & \textbf{0.874} & \textbf{0.220} [0.032, 0.442] & 0.30 / 0.35 & 82 / 190 & \textbf{3.3} \\
+TCN & 0.763 & 0.062 [0.007, 0.147] & 0.06 / 0.69 & 164 / 2\,795 & 18.0 \\
+CUSUM & 0.652 & 0.039 [0.006, 0.090] & 0.05 / 0.14 & 34 / 684 & 21.1 \\
+Threshold & 0.625 & 0.033 [0.005, 0.078] & 0.03 / 0.07 & 16 / 478 & 30.9 \\
+Isolation Forest & 0.556 & 0.026 [0.004, 0.057] & 0.03 / 0.69 & 164 / 5\,975 & 37.4 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+After this reading, the Siamese~v2 (chosen among four configurations on validation) reached AP 0.486 [0.11, 0.73] on the same test, and a CNN\,+\,GRU 0.657. These scores are exploratory, and the next subsection shows they are optimistic.
+
+\subsection{Effect of the Split}
+On separated regions, the Siamese~v2 falls to a mean AP of 0.26 (Table~\ref{tab:reg}), still 11 times chance, and ranges from 0.13 to 0.49 across regions (Fig.~\ref{fig:regions}). The variation between regions exceeds the differences between models: region~1 has only 125 positives in 2 blocks, and in 135 of the 1\,000 bootstrap draws it contains no positive at all (such draws are discarded).
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Disappearance by 2021 on held-out regions (71\,586 trees, 2\,037 positives). Test AP: mean $\pm$ s.d.\ over the 5 regions. 5\% budget: top 3\,583 trees; TP and precision/recall pooled over regions.}
+\label{tab:reg}
+\setlength{\tabcolsep}{2.4pt}
+\begin{tabular}{@{}lcccc@{}}
+\toprule
+Model & Val. AP & Test AP & [min, max] & 5\%: TP, P/R \\
+\midrule
+Siamese v2, 2 dates & 0.36 & 0.26 $\pm$ 0.16 & [0.13, 0.49] & 892, 25/44\% \\
+Siamese v2, 3 dates & 0.34 & 0.31 $\pm$ 0.22 & [0.14, 0.67] & 881, 25/43\% \\
+v2 + contrastive & 0.39 & 0.33 $\pm$ 0.19 & [0.14, 0.56] & 1\,030, 29/51\% \\
+v2 + co-registration & 0.43 & 0.34 $\pm$ 0.21 & [0.13, 0.64] & 997, 28/49\% \\
+v2 + strong aug. & 0.38 & 0.34 $\pm$ 0.23 & [0.10, 0.62] & 935, 26/46\% \\
+CNN + GRU, 3 dates & 0.35 & 0.29 $\pm$ 0.20 & [0.11, 0.58] & 858, 24/42\% \\
+CNN, 2021 only & 0.27 & 0.21 $\pm$ 0.11 & [0.10, 0.36] & 776, 22/38\% \\
+\textbf{Combined v2}$^{\ast}$ & 0.42 & \textbf{0.38} $\pm$ 0.28 & [0.13, 0.81] & 995, 28/49\% \\
+\midrule
+Logistic, same patches & 0.38 & 0.38 $\pm$ 0.24 & [0.12, 0.67] & 1\,094, 31/54\% \\
+\textbf{idem, co-registered}$^{\ast}$ & 0.42 & \textbf{0.41} $\pm$ 0.24 & [0.14, 0.62] & 1\,130, 32/55\% \\
+Gradient boosting, idem$^{\ast}$ & 0.28 & 0.24 $\pm$ 0.12 & [0.10, 0.37] & 851, 24/42\% \\
+\bottomrule
+\multicolumn{5}{@{}l}{\scriptsize $^{\ast}$Variant defined after reading the first regional results.}
+\end{tabular}
+\end{table}
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/regions_ap.pdf}
+\caption{Test AP of each held-out region with its 95\% block-bootstrap interval; dashes mark chance. Intervals are wide and overlap in every region.}
+\label{fig:regions}
+\end{figure}
+
+\subsection{Network or Inputs?}
+Several v2 variants improve on the two-date reference: the contrastive term ($+0.07$ [0.02, 0.09]), co-registration ($+0.08$ [0.01, 0.12]), strong augmentation ($+0.08$ [0.02, 0.10]) and their combination ($+0.12$ [0.03, 0.17]). Neither the third date ($+0.04$ [$-0.01$, 0.08]) nor temporal memory is established: the GRU does not beat the three-date Siamese ($-0.01$ [$-0.06$, 0.03]), although it beats a CNN that sees 2021 only ($+0.08$ [0.01, 0.11]); with 2019 alone, a network stays near chance on the original split (AP 0.039), so the signal comes from \emph{comparing} dates.
+
+The decisive comparison is with a logistic regression on descriptors of the same patches. It reaches 0.38, and 0.41 with co-registration, above the reference v2 ($+0.15$ [0.04, 0.20]) and \textbf{on par with the best network}: combined v2 minus logistic, $-0.03$ [$-0.10$, 0.06]. The weak classical scores of the pre-specified phase thus came from their inputs (twelve intensities), not from the absence of a network. With 2\,037 clustered positives, a simple model on good descriptors transfers between regions as well as an 85\,000-parameter network trained from scratch.
+
+\textbf{Robustness.} Fig.~\ref{fig:robust} perturbs the 2021 image of every test region. A 20\% brighter 2021 lowers the v2 AP from 0.26 to 0.22 and more than doubles its alerts at the threshold frozen for a 5\% budget (4\,031 to 9\,054). The combined v2 keeps its AP (0.37--0.40 under all perturbations) and its alerts rise less (to 6\,596). The logistic regression keeps its ranking but not its threshold (14\,293 alerts); trained with the same strong augmentation, it is limited to 8\,824. Stability therefore comes mainly from augmentation, with a modest, untested remaining advantage for the network.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/robustness.pdf}
+\caption{Perturbations of the 2021 image on the five held-out regions: mean AP (left) and number of alerts at the threshold frozen for a 5\% budget (right; dotted line: 5\% of trees).}
+\label{fig:robust}
+\end{figure}
+
+\textbf{Anticipation.} Flagging in 2020 a tree that disappears in 2021, from 2019 and 2020 only, stays close to chance on held-out regions: AP 0.055 to 0.094 (chance 0.025), and inspecting 20\% of trees finds 24 to 28\% of future disappearances. We treat it as an exploratory lead.
+
+\subsection{Independent Test on Orthophotos}
+Twenty-four areas of Apulia, at least 10\,km from OQDS and 7\,km apart, were drawn by a fixed spatial rule from a public regional monitoring register~\cite{register}: 12 for training, 6 for validation, 6 for test. In each, 100 isolated crowns were sampled on the 2013 image. The protocol and code were frozen before the first label. The state of each crown in 2016, 2019 and 2023 (green, partial, dry, vanished, unreadable) was read by a single automatic image reader on shuffled sheets without area or model score; on 240 re-read crowns it gives the same state in 83\% of cases (kappa 0.80 for ``dry or vanished''). This is the consistency of one reader, not agreement between humans. \emph{Detection} asks whether a green or partial crown is dry or vanished at the next date; \emph{anticipation}, whether it will be so 3 or 4 years later. All models see the same co-registered 25.6\,m thumbnails.
+
+\begin{table}[!t]
+\centering\footnotesize
+\caption{Independent test: 6 new areas, read once. Detection: 1\,316 pairs, 370 positive (chance 0.281); anticipation: 855 pairs, 187 positive (0.219). Bold: the model of each family selected on validation, the only ones compared.}
+\label{tab:ortho}
+\setlength{\tabcolsep}{2.2pt}
+\begin{tabular}{@{}lccc@{}}
+\toprule
+Model & Detection AP & Anticipation AP & s/1\,000 \\
+\midrule
+Siamese, DINOv2~\cite{dinov2} & \textbf{0.892} [0.78, 0.94] & \textbf{0.545} [0.27, 0.74] & 9.1 \\
+Siamese, ConvNeXt-T~\cite{convnext} & 0.874 & 0.557 & 8.5 \\
+Siamese, from scratch & 0.833 & 0.522 & 0.6 \\
+Logistic + aug. & \textbf{0.832} [0.74, 0.90] & 0.437 & 4.9 \\
+Gradient boosting & 0.825 & \textbf{0.492} [0.28, 0.67] & 4.9 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+In detection, the network with a pre-trained encoder beats the selected classical model by $+0.059$ [0.007, 0.090] (paired bootstrap over areas then pairs), and in 5 of the 6 areas (Fig.~\ref{fig:zones}). In anticipation, $+0.053$ [$-0.059$, 0.120] is not established. Two caveats limit the detection result: the same Siamese trained from scratch does no better than the logistic regression (0.833 vs.\ 0.832), so the gain comes from pre-training; and for inspection it is small, with 233 versus 228 cases found in the top 20\% of pairs.
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/zones_ap.pdf}
+\caption{Independent test, AP per area (dashes: chance). Differences between areas are larger than differences between models.}
+\label{fig:zones}
+\end{figure}
+
+\subsection{Transfer to Web-Map Imagery}
+The OliveSmart application compares two archived versions of a web map (Esri Wayback~\cite{wayback}, 0.5\,m). Its rendering differs from WorldView-2: on held-out Wayback blocks of the OQDS sector, the Siamese~v2 kept a ranking (PR-AUC 0.395) but, at its OQDS threshold, flagged none of the 141 removed trees. A Siamese retrained on OQDS with an augmentation that simulates the web-map rendering recognised 42 at 35 false alerts on 2\,870 present trees (PR-AUC 0.403).
+
+The deployed default decision (v4) stacks that Siamese, a local image-correlation score and a two-date ResNet-18. A wider, opt-in decision (v7) adds weak detections and dark spots as candidates, screens them with a cheap logistic model, reads four dates with a 12-channel ResNet-18, and calibrates a final logistic regression with one threshold per region. Two fresh tests were drawn, read and locked before the v7 was frozen: 80 new Apulian blocks at least 2\,km from all earlier ones, and 20 Meknes orchard squares never used. Two blind automatic readers labelled each sampled point and only agreements were kept (69 and 61 disappearances; kappa disappeared/present 0.89 and 0.99).
+
+\begin{figure}[!t]
+\centering
+\includegraphics[width=\columnwidth]{figures/transfer_wayback.pdf}
+\caption{Fresh web-map tests, read once: recall, precision and MCC weighted by sampling probability, with 95\% block-bootstrap intervals.}
+\label{fig:transfer}
+\end{figure}
+
+On Apulia (Fig.~\ref{fig:transfer}), the v7 reaches recall 0.74 [0.51, 0.90], precision 0.71 [0.48, 0.84] and MCC 0.71, with 1.3\% false alerts on present trees; the v4 keeps a higher precision (0.74) but a recall of 0.32. The bar we had set (recall and precision $\ge$ 0.80) is not met, although out-of-fold development gave 0.88 and 0.80: tuning transferred poorly to new blocks. On Meknes, the v7 alerts are 96\% correct, with 0.34 false alert per 100 trees examined (v4: 0.90 and 0.47); on a further Meknes control where no disappearance was read, it flags none (v4: 4). It decides that control parcel in 8.1\,s (v4: 7.4\,s).
+
+\textbf{Supporting detectors.} Both pipelines start from crown detection. On drone images of OliveTreeCrownsDb~\cite{crowns} (Meknes), YOLO11n~\cite{yolo} reaches test F1 0.823 and mAP50 0.839 at 35\,ms per tile on CPU, against 0.844, 0.856 and 176\,ms for Faster R-CNN; it was kept for speed. Its later drone version reaches F1 0.969 in Meknes and precision/recall 0.84/0.94 on held-out Greek fields, but only 0.38/0.41 on orchards of a type never seen. A satellite YOLO11n (0.5\,m) gives a mean test F1 of 0.64 over four sources (difference-of-Gaussians baseline 0.21) and a local F1 of 0.70 in Meknes.
+
+\section{Discussion and Limitations}
+\textbf{Split before architecture.} Moving from adjacent blocks to separated regions halves the score of the same network (0.486 to 0.26), more than any architectural change moves it. Reported alone, the original-split scores would have suggested a strong temporal model (0.657); held out by region, memory brings no established gain.
+
+\textbf{Network versus classical model.} With equal inputs and no pre-training, a logistic regression matches the networks on OQDS. The only established advantage of a network, on the independent test, comes with a pre-trained encoder, and it is small in inspection terms. We therefore do not claim that deep learning outperforms classical learning here.
+
+\textbf{What the scores mean.} On held-out regions, inspecting 5\% of trees with the combined v2 finds 49\% of disappearances with 28\% of alerts correct: useful for ranking visits, not for deciding alone. The application accordingly presents ``to inspect'' or ``to verify'' statuses, never a diagnosis.
+
+\textbf{Limitations.} (i) OQDS positives are an interpretation of the same images; standing death, uprooting and disease are not separated. (ii) The five regions share one sector and the same acquisitions; exact dates are unknown, so season and sensor effects cannot be separated. (iii) Variants marked $^{\ast}$ were defined after reading the first regional results, and the 40 paired comparisons are not corrected for multiplicity. (iv) The orthophoto and web-map tests rely on automatic image readers; their labels measure agreement with an image reading, not field truth, and 36\% (Apulia) and 43\% (Meknes) of sampled points were excluded because the readers disagreed or were uncertain. (v) Transfer to Moroccan orchards is measured on 20 squares of one region; elsewhere in Morocco it remains a hypothesis.
+
+\section{Conclusion}
+Under a protocol that separates pre-specified from exploratory results and holds out whole regions, detecting a vanished olive crown from two very-high-resolution images is possible with modest and variable precision: the initial Siamese is the best of five pre-specified pipelines (AP 0.220), and on held-out regions the best network and a logistic regression on the same patches reach about 0.38--0.41. A pre-trained encoder gives a small established gain on an independent test; anticipating a disappearance one year ahead stays near chance. On web-map imagery, a wider decision finds three quarters of the disappearances on new Apulian blocks and keeps 96\% correct alerts on new Moroccan squares, with labels read by automatic readers. Code, splits, frozen protocols and per-tree predictions are in the project repository.
+
+\section*{Acknowledgment}
+The authors thank the creators of OQDS and OliveTreeCrownsDb, Regione Puglia for the orthophotos, and Esri for the Wayback archive; imagery is shown with attribution and not redistributed.
+
+{\footnotesize
+\begin{thebibliography}{99}
+\setlength{\itemsep}{0pt}
+\bibitem{bromley} J.~Bromley \emph{et al.}, ``Signature verification using a Siamese time delay neural network,'' in \emph{Proc. NeurIPS}, 1993, pp. 737--744.
+\bibitem{daudt} R.~C. Daudt, B.~Le~Saux, and A.~Boulch, ``Fully convolutional Siamese networks for change detection,'' in \emph{Proc. IEEE ICIP}, 2018, pp. 4063--4067.
+\bibitem{lstm} S.~Hochreiter and J.~Schmidhuber, ``Long short-term memory,'' \emph{Neural Comput.}, vol.~9, no.~8, pp. 1735--1780, 1997.
+\bibitem{gru} K.~Cho \emph{et al.}, ``Learning phrase representations using RNN encoder--decoder for statistical machine translation,'' in \emph{Proc. EMNLP}, 2014.
+\bibitem{bai} S.~Bai, J.~Z. Kolter, and V.~Koltun, ``An empirical evaluation of generic convolutional and recurrent networks for sequence modeling,'' arXiv:1803.01271, 2018.
+\bibitem{page} E.~S. Page, ``Continuous inspection schemes,'' \emph{Biometrika}, vol.~41, pp. 100--115, 1954.
+\bibitem{iforest} F.~T. Liu, K.~M. Ting, and Z.-H. Zhou, ``Isolation forest,'' in \emph{Proc. IEEE ICDM}, 2008, pp. 413--422.
+\bibitem{roberts} D.~R. Roberts \emph{et al.}, ``Cross-validation strategies for data with temporal, spatial, hierarchical, or phylogenetic structure,'' \emph{Ecography}, vol.~40, pp. 913--929, 2017.
+\bibitem{valavi} R.~Valavi \emph{et al.}, ``blockCV: An R package for generating spatially or environmentally separated folds,'' \emph{Methods Ecol. Evol.}, vol.~10, no.~2, pp. 225--232, 2019.
+\bibitem{kapoor} S.~Kapoor and A.~Narayanan, ``Leakage and the reproducibility crisis in machine-learning-based science,'' \emph{Patterns}, vol.~4, no.~9, Art. no. 100804, 2023.
+\bibitem{saito} T.~Saito and M.~Rehmsmeier, ``The precision-recall plot is more informative than the ROC plot when evaluating binary classifiers on imbalanced datasets,'' \emph{PLoS ONE}, vol.~10, no.~3, 2015.
+\bibitem{oqds} Crecco \emph{et al.}, ``Detecting olive quick decline syndrome: A satellite-based dataset for a case study in Apulia region,'' \emph{Data in Brief}, vol.~60, 2025, doi:10.1016/j.dib.2025.111615.
+\bibitem{sit} Regione Puglia, SIT Puglia orthophotos 2013, 2016, 2019, 2023, WMS service, webapps.sit.puglia.it.
+\bibitem{wayback} Esri, ``World Imagery Wayback,'' livingatlas.arcgis.com/wayback.
+\bibitem{register} E.~Raparelli and S.~Bajocco, Figshare dataset, v2, 2023, doi:10.6084/m9.figshare.22220872.v2.
+\bibitem{dinov2} M.~Oquab \emph{et al.}, ``DINOv2: Learning robust visual features without supervision,'' \emph{Trans. Mach. Learn. Res.}, 2024.
+\bibitem{convnext} Z.~Liu \emph{et al.}, ``A ConvNet for the 2020s,'' in \emph{Proc. IEEE/CVF CVPR}, 2022, pp. 11976--11986.
+\bibitem{crowns} Y.~Hnida \emph{et al.}, ``OliveTreeCrownsDb: A high-resolution UAV dataset for detection and segmentation in agricultural computer vision,'' Mendeley Data, v2, 2024.
+\bibitem{yolo} G.~Jocher and J.~Qiu, ``Ultralytics YOLO11,'' GitHub repository, 2024.
+\end{thebibliography}
+}
+
+\end{document}
