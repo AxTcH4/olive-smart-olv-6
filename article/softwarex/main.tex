@@ -1,0 +1,509 @@
+%% OliveSmart -- SoftwareX Original Software Publication
+%% Template: SoftwareX OSP template (elsarticle, preprint)
+\documentclass[preprint,12pt,a4paper]{elsarticle}
+
+\usepackage{amssymb}
+\usepackage{graphicx}
+\usepackage{booktabs}
+\usepackage{array}
+\usepackage{listings}
+\usepackage{xcolor}
+\usepackage{subcaption}
+\usepackage[hidelinks]{hyperref}
+\usepackage{url}
+
+\lstset{basicstyle=\ttfamily\scriptsize, columns=fullflexible, breaklines=true,
+  frame=single, framerule=0.3pt, xleftmargin=2pt, xrightmargin=2pt, keepspaces=true, showstringspaces=false,
+  commentstyle=\color{gray}, literate={é}{{\'e}}1 {è}{{\`e}}1 {à}{{\`a}}1}
+
+\journal{SoftwareX}
+
+\begin{document}
+
+\begin{frontmatter}
+
+\title{OliveSmart: a microservices platform for tree-level monitoring of olive groves from aerial images}
+
+\author[emsi]{Salma Nazih}
+\author[emsi]{Yassine Gartite}
+\author[emsi]{Abderrahmane Techa}
+\author[ens]{Mohamed Lachgar}
+\address[emsi]{Moroccan School of Engineering Sciences (EMSI), Marrakesh, Morocco}
+\address[ens]{Cadi Ayyad University, Higher Normal School, L2IS Laboratory, Marrakesh, Morocco}
+
+\begin{abstract}
+OliveSmart is an open-source web platform that turns aerial images of an olive grove into a short list of
+trees to inspect. A user draws a parcel on a satellite map or sends drone photographs; the platform detects
+every crown, gives each tree an identity that is kept from one date to the next, compares two dates, scores a
+decline risk per tree and plans field inspections whose outcome is stored. It is built as six Spring Boot
+services behind a JWT-secured gateway with service discovery, OpenFeign calls and RabbitMQ events, a set of
+Python workers that serve the deep-learning models as ONNX files, and a Next.js client. A Jenkins pipeline,
+identical to the GitHub Actions workflow, builds and tests every part in parallel (9 jobs, 361 automated
+tests). On light read routes through the gateway, a load test on one laptop sustained about 2,460 requests per
+second with 100 concurrent users, without error and with a 95th-percentile latency of 64\,ms; the tree list
+of a large parcel saturated at about 10 answers per second. The risk levels are inspection priorities, not a diagnosis.
+\end{abstract}
+
+\begin{keyword}
+olive grove monitoring \sep microservices \sep Spring Boot \sep deep learning deployment \sep
+tree crown detection \sep change detection \sep CI/CD
+\end{keyword}
+
+\end{frontmatter}
+
+\section*{Required Metadata}
+
+\section*{Current code version}
+
+\begin{table}[!h]
+\small
+\begin{tabular}{|l|p{4.6cm}|p{7.0cm}|}
+\hline
+\textbf{Nr.} & \textbf{Code metadata description} & \textbf{Metadata} \\
+\hline
+C1 & Current code version & v1.0.0 \\
+\hline
+C2 & Permanent link to code/repository used for this code version & \url{https://github.com/AxTcH4/olive-smart-olv-6} \\
+\hline
+C3 & Legal Code License & MIT License \\
+\hline
+C4 & Code versioning system used & git \\
+\hline
+C5 & Software code languages, tools, and services used & Java 17, Spring Boot 4.2, Spring Cloud (Gateway,
+Eureka, OpenFeign), Spring Security (JWT), Resilience4j; Python 3.12, FastAPI, ONNX Runtime, OpenCV;
+TypeScript, Next.js 16, React 19, Leaflet; MySQL 8.4, RabbitMQ; Prometheus, OpenTelemetry; Docker,
+GitHub Actions, Jenkins, Apache JMeter \\
+\hline
+C6 & Compilation requirements, operating environments \& dependencies & JDK 17 or later (Maven wrapper
+included), Python 3.12 or later, Node.js 20 or later, Docker for MySQL and RabbitMQ; Linux, macOS or
+Windows. Model weights (ONNX) are in the repository. \\
+\hline
+C7 & If available, link to developer documentation/manual &
+\url{https://github.com/AxTcH4/olive-smart-olv-6/blob/main/README.md}; Swagger UI on each business service \\
+\hline
+C8 & Support email for questions & Issue tracker: \url{https://github.com/AxTcH4/olive-smart-olv-6/issues} \\
+\hline
+\end{tabular}
+\caption{Code metadata (mandatory).}
+\label{tab:metadata}
+\end{table}
+
+\section{Motivation and significance}
+\label{sec:motivation}
+
+Olive groves are still checked mostly on foot. On a large parcel an inspector cannot look at every tree each
+season, and a tree that loses its crown is often noticed late. Aerial and satellite images show every tree
+at once, but an image of a parcel is not yet a list of trees to visit: someone has to find the crowns,
+follow each tree from one date to the next, decide which changes matter, and send an inspector to the
+right place.
+
+Research software already covers parts of this chain. DeepForest~\cite{deepforest} and
+Detectree2~\cite{detectree2} delineate tree crowns in RGB images, general detectors such as
+YOLO~\cite{yolo11} can be trained on olive crowns~\cite{crownsdb}, and Siamese networks compare an object
+between two dates~\cite{bromley,daudt}. These tools return boxes, masks or change maps for one image or one
+pair of images. They do not keep a history per tree, they do not rank trees for inspection, and they do not
+record what the inspector found. A model in a notebook also has no user accounts, no record of which model
+produced which result, and no guarantee that it still runs after the next change.
+
+The gap is therefore architectural as much as algorithmic. A tool used in practice must (i) keep the
+inspector in control, since an alert is a proposal to be checked; (ii) trace every result to a parcel, a
+date, a model and a user; (iii) let the image-analysis part change, for example a new detector, without
+touching accounts or inspections; and (iv) stay responsive while a long analysis runs. These needs match
+the strengths of microservice architectures~\cite{newman,richardson}.
+
+OliveSmart applies this approach. It was developed in an engineering programme as the application layer of
+a deep-learning study on olive crowns, whose models it serves unchanged. The experimental setting is the
+following. A user signs in through the web client and either (a) draws a parcel on the satellite map, (b)
+sends drone photographs or a video, or (c) imports an image of the parcel. The platform detects the trees,
+shows each one with a visual state, and can compare two dates of the same place. The parcel is saved; a
+temporal analysis then tracks each tree, computes change indicators and a risk level, and lists the trees
+to inspect. The inspector creates a mission and records the state found in the field, which is kept as
+reference data next to the algorithmic risk.
+
+\section{Software description}
+\label{sec:description}
+
+\subsection{Software architecture}
+
+OliveSmart is a distributed system of six Spring Boot services, a set of Python workers, a web client and
+shared infrastructure (Fig.~\ref{fig:architecture}). Table~\ref{tab:services} gives the role and data of
+each service.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=\textwidth]{figures/architecture.pdf}
+\caption{Architecture of OliveSmart. The client talks only to the API gateway, which validates the JWT and
+routes requests to services found through Eureka, or streams live detection from the Python workers
+(\texttt{/api/live/**}). Grey lines are OpenFeign calls between services; envelopes are RabbitMQ events.
+Each service owns its MySQL schema. Logos: Simple Icons (CC0).}
+\label{fig:architecture}
+\end{figure}
+
+\begin{table}[!ht]
+\centering
+\small
+\begin{tabular}{@{}p{3.0cm} p{5.5cm} p{4.3cm}@{}}
+\toprule
+\textbf{Service (port)} & \textbf{Responsibility} & \textbf{Data, technologies} \\
+\midrule
+API Gateway (8080) & single entry point, JWT check, CORS, routing, live-detection route & none; Spring Cloud Gateway \\
+Eureka (8761) & service registry & none \\
+User Service (8081) & accounts, login (issues the JWT), parcels as GeoJSON polygons & \texttt{user\_db} \\
+Change Analysis (8082) & analysis jobs PENDING $\rightarrow$ RUNNING $\rightarrow$ COMPLETED/FAILED; orchestration & \texttt{change\_analysis\_db}; RabbitMQ \\
+Decline Risk (8084) & rule-based risk level per tree, inspection candidates & \texttt{decline\_risk\_db}; RabbitMQ \\
+Field Inspection (8085) & missions, field observations, reference data & \texttt{field\_inspection\_db}; Resilience4j \\
+Tree Tracking (8086) & stable tree identity, observations and snapshots per date & \texttt{tree\_tracking\_db} \\
+Python workers (8000) & crown detection, change detection, live detection & ONNX models; FastAPI \\
+\bottomrule
+\end{tabular}
+\caption{Components of OliveSmart.}
+\label{tab:services}
+\end{table}
+
+\textbf{Access and security.} All client requests go through the gateway (Spring Cloud Gateway), which
+validates the HS256 JSON Web Token issued by the User Service and forwards the request to a logical service
+name resolved through Eureka. User Service, Change Analysis, Decline Risk and Field Inspection validate the
+token again as OAuth2 resource servers; Tree Tracking still relies on the gateway alone, which is a known gap. When a service calls another one during a user request, the caller's token
+is relayed, so that ownership rules (a parcel belongs to its user) are checked where the data lives. Outside
+a user request, for example when a RabbitMQ message is consumed, a short-lived service token (role
+\texttt{SERVICE}, five minutes) is used instead.
+
+\textbf{Communication.} Queries that need an immediate answer are synchronous REST calls through OpenFeign.
+An analysis is long, since it calls the workers several times, so it is asynchronous
+(Fig.~\ref{fig:sequence}): Change Analysis stores the job, publishes an \texttt{AnalysisRequested} event that
+carries the parcel geometry, and answers \texttt{202 Accepted} at once; a listener consumes the event and runs
+the job. Queues are durable, an unreadable message goes to a dead-letter queue, and the consumer ignores a job
+that is already running or finished, so a message delivered twice has no effect. When Decline Risk has stored
+the risk levels, it publishes \texttt{RiskAssessmentCompleted}. For local runs without a broker, a switch runs
+the same job in a background thread. Field Inspection protects its call to Decline Risk with a Resilience4j
+circuit breaker.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=\textwidth]{figures/sequence.pdf}
+\caption{Sequence of one temporal analysis: the client receives \texttt{202 Accepted} at step 4; the work
+then runs in the background after the \texttt{AnalysisRequested} event, and the client polls the job.}
+\label{fig:sequence}
+\end{figure}
+
+\textbf{Data.} Each service owns its MySQL schema (database per service~\cite{richardson}); an identifier
+coming from another service is kept as a plain reference, without a cross-service foreign key. Every JSON
+answer uses the same envelope \texttt{\{success, message, data, timestamp, error\{code, details\}\}} with
+stable error codes, which keeps the client simple.
+
+\textbf{Deep-learning models.} The Python workers load the models as ONNX files, checked against their SHA-256
+fingerprint at start-up, so they need no deep-learning framework at run time. The detector is chosen from the
+image resolution: YOLO11n models for drone images (about 1.7\,cm per pixel) and for satellite tiles (0.5\,m),
+and a Siamese CNN, an ensemble of five training seeds, to compare a tree between two dates.
+Table~\ref{tab:models} lists the deployed models with scores measured on held-out data read once; the
+training code, splits and full results are in the companion deep-learning study. Images that the models
+were not trained for are refused with an explicit code rather than scored: Sentinel-2 images
+(10\,m per pixel~\cite{sentinel2}) are coarser than an olive crown (3--6\,m) and are refused
+(\texttt{INCOMPATIBLE\_RESOLUTION}).
+
+\begin{table}[!ht]
+\centering
+\small
+\begin{tabular}{@{}p{3.3cm} p{2.4cm} p{7.0cm}@{}}
+\toprule
+\textbf{Model} & \textbf{Input} & \textbf{Held-out result (read once)} \\
+\midrule
+Satellite crown detector (YOLO11n) & Esri tiles, 0.5\,m & Meknès and Apulia, 2,280 olive trees: recall 0.87 [0.83; 0.91], precision 0.95 [0.93; 0.96] \\
+Drone crown detector v4 (YOLO11n, olive / other tree) & drone, any scale & Meknès F1 0.97; held-out Greek fields P 0.84, R 0.94; new sites of unseen type P 0.38, R 0.41 \\
+Drone crown detector (YOLO11n) & drone, 1.7\,cm & OliveTreeCrownsDb test F1 0.82, mAP50 0.84 \\
+Siamese CNN, 5 seeds & WorldView-2, 0.5\,m & disappearance 2019--2021: AP 0.49 on the OQDS test split; the same architecture retrained with five regions held out (50\,m buffer): mean AP 0.26 $\pm$ 0.16, about 11 times chance \\
+Two-date comparison, default mode & Esri Wayback, 0.5\,m & Apulia R 0.32, P 0.74; Morocco P 0.90, 0.47 false alerts per 100 trees \\
+Two-date comparison, wide mode & Esri Wayback, 0.5\,m & Apulia R 0.74, P 0.71; Morocco P 0.96, 0.34 false alerts per 100 trees \\
+\bottomrule
+\end{tabular}
+\caption{Deployed models. Intervals are 95\% bootstrap intervals over blocks. Reference labels come from a
+public dataset (OQDS~\cite{oqds}, OliveTreeCrownsDb~\cite{crownsdb}) or from blind reading of images by two
+independent readers, not from field visits.}
+\label{tab:models}
+\end{table}
+
+\textbf{Delivery.} A declarative Jenkins pipeline (Fig.~\ref{fig:pipeline}), written as an exact translation
+of the GitHub Actions workflow kept in the repository, runs on every push and pull request to the
+\texttt{main} and \texttt{integration} branches. After the checkout it starts nine jobs in parallel, each in
+its own Docker container: the web client (lint, type check, tests, production build), the Python workers
+(pytest) and the seven Java modules (Maven \texttt{verify}). The three services whose tests need a database
+get a throw-away MySQL 8.4 container attached to the job's network namespace, so that the tests reach it at
+\texttt{127.0.0.1:3306} exactly as on GitHub. Dockerfiles and a Docker Compose stack are provided for the
+services and the workers.
+
+\begin{figure}[!ht]
+\centering
+\includegraphics[width=\textwidth]{figures/pipeline.pdf}
+\caption{Jenkins pipeline (\texttt{jenkins/ci.groovy}) with the result of a local run on the
+\texttt{integration} branch: nine parallel jobs, all successful, 361 tests, no failure.}
+\label{fig:pipeline}
+\end{figure}
+
+\textbf{Observability.} Change Analysis, Decline Risk, Field Inspection and Tree Tracking expose Prometheus
+metrics, including business counters such as analysis jobs by status and their duration. Traces are exported
+with OpenTelemetry and propagated through HTTP calls and RabbitMQ messages, so one analysis appears as a
+single trace across services.
+
+\subsection{Software functionalities}
+
+\begin{enumerate}
+\item \textbf{Secure access.} Accounts, login, roles; JWT checked at the gateway and in every service.
+\item \textbf{Live detection on a satellite map.} The user searches a place (name, coordinates or map link),
+draws a parcel of up to 100\,ha, and receives the trees as a stream while they are detected, each with a
+visual state (vigorous, to watch, sparse) relative to the other trees of the parcel, and the empty planting
+positions.
+\item \textbf{Drone photographs and video.} Photographs with GPS metadata are placed on the ground and fused
+into one flight, each tree counted once; frames of a video without GPS are registered on the trees already
+seen.
+\item \textbf{Two-date comparison.} The archive versions of the satellite map available at the parcel are
+listed; the two chosen dates are registered on each other and each tree of the older date is classified as
+found, disappeared, or to verify.
+\item \textbf{Parcel workspace.} A saved parcel groups its map, tracked trees, analyses and trees to
+inspect, with the risk level drawn on each tree.
+\item \textbf{Temporal analysis.} An asynchronous job detects the crowns at each date, keeps tree identities,
+computes change indicators and risk levels, and lists inspection candidates.
+\item \textbf{Field inspection.} Missions group candidate trees; the inspector's observation (healthy,
+stressed, dead) is stored and exposed as reference data.
+\item \textbf{Automated delivery.} The same pipeline on GitHub Actions and Jenkins, with the application
+documented with Swagger UI on each business service.
+\end{enumerate}
+
+\subsection{Sample code snippets analysis}
+
+The relay of the caller's identity is the boundary between a user request and the internal calls it
+causes. A Feign interceptor in Change Analysis forwards the user token when there is one, and falls back to
+the service token for work started by a message:
+
+\begin{lstlisting}[language=Java]
+@Override
+public void apply(RequestTemplate template) {
+    if (template.headers().containsKey(HttpHeaders.AUTHORIZATION)) return;
+    // during a user request, relay the caller's token: user-service checks parcel ownership
+    String caller = callerAuthorization();           // null when called from a RabbitMQ listener
+    template.header(HttpHeaders.AUTHORIZATION,
+            caller != null ? caller : "Bearer " + tokenProvider.token());   // SERVICE token, 5 min
+}
+\end{lstlisting}
+
+The orchestration of one job makes every remote call through one helper that maps a failure of a worker or
+a service to a stable error code, and records the outcome as a Prometheus counter:
+
+\begin{lstlisting}[language=Java]
+ProcessingResultDTO processing = remoteCalls.data("IMAGE_PROCESSING",
+        () -> imageProcessingClient.process(job.getId(), request));
+for (ObservationBatchDTO batch : processing.batches())      // one batch per date
+    remoteCalls.data("TREE_TRACKING", () -> treeTrackingClient.submitObservations(
+            batch.acquisitionId(), batch.withParcel(job.getParcelId())));
+...
+RiskEvaluationResultDTO risk = remoteCalls.data("DECLINE_RISK",
+        () -> declineRiskClient.evaluate(riskRequest));
+meterRegistry.counter("olivesmart.analysis.jobs", "status", status, "failure_code", failureCode).increment();
+\end{lstlisting}
+
+\section{Illustrative examples}
+\label{sec:examples}
+
+The examples were run by the authors on public images; they are not a field evaluation.
+
+\textbf{Example 1: from a map to a list of trees.} The user searches a place near Meknès (Morocco), draws a
+7.1\,ha parcel and starts the detection (Fig.~\ref{fig:screens}b). The 12 satellite tiles are fetched and 884
+olive trees are listed in 2.3\,s, of which 101 are marked ``to watch'' and 9 ``sparse''. With the two-date
+view (Fig.~\ref{fig:screens}c), the archive images of April 2023 and June 2025 are registered (residual
+0.52\,m) and compared in 7.3\,s: 717 trees are found at both dates, 1 has disappeared and 3 are to verify.
+The parcel is saved and appears in the user's overview (Fig.~\ref{fig:screens}a).
+
+\textbf{Example 2: temporal analysis and inspection.} On a parcel of 6.24\,ha in Apulia (Italy), covered by
+WorldView-2 images of 2019 and 2021 from the OQDS dataset~\cite{oqds}, the user launches a temporal analysis.
+The job answers \texttt{202 Accepted}, runs in the background, and ends with 332 trees compared, 239 evaluated
+and 11 marked ``inspection required''. The parcel workspace (Fig.~\ref{fig:screens}d) shows the trees coloured
+by risk level; the 11 candidates can then be grouped in an inspection mission. These levels rank trees for
+inspection; they are not a diagnosis of a disease.
+
+\begin{figure}[!ht]
+\centering
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{figures/app-vue-ensemble.jpg}\caption{}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{figures/app-direct-satellite.jpg}\caption{}\end{subfigure}\\[4pt]
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{figures/app-deux-dates.jpg}\caption{}\end{subfigure}\hfill
+\begin{subfigure}{0.49\textwidth}\includegraphics[width=\linewidth]{figures/app-espace-parcelle.jpg}\caption{}\end{subfigure}
+\caption{Web client (French interface): (a) overview of the user's parcels and of the measured model scores;
+(b) live detection on a parcel drawn near Meknès, 884 trees with their visual state; (c) two-date comparison,
+April 2023 and June 2025: 1 disappeared tree and 3 to verify; (d) workspace of a parcel after a temporal
+analysis, trees coloured by risk level. Imagery \textcopyright{} Esri, Maxar, Earthstar Geographics.}
+\label{fig:screens}
+\end{figure}
+
+\textbf{Example 3: behaviour under load.} We measured the read routes of the platform with Apache JMeter
+5.6.3 on one laptop (Intel Core i9-13980HX, 24 cores, 32\,GB RAM, Windows 11), with all services, the
+databases and JMeter itself running on the same machine. Each virtual user signs in once through the gateway,
+then repeatedly lists its parcels, reads one parcel, reads the inspection candidates and reads its profile,
+without pause; every request must return HTTP 200 within 1,000\,ms. After a 10\,s ramp-up and 10\,s of
+stabilisation, throughput and latency were measured on a plateau (Table~\ref{tab:load}).
+The 1,073,586 requests of the light routes all succeeded. Throughput saturates between 10 and 50 users at
+about 2,460 requests per second; beyond that point the latency grows (95th percentile from 9 to 64\,ms) while
+the throughput stays flat. At 100 users the inspection-candidates route keeps a 95th percentile of 10\,ms,
+whereas the three routes answered by the User Service rise to 67\,ms, which identifies that service as the
+first limit for this mix. The tree list of a parcel behaves differently: it returns about 10 answers per
+second whatever the number of users, so with 10 users its mean time is already 0.96\,s and 22\% of the
+answers exceed 1\,s, and with 50 users every answer takes about 4.8\,s (no HTTP error, but all over the
+1\,s limit). This route, which returns 572 trees with their crowns in one answer, is the first target for
+optimisation, for example with pagination or a lighter projection. These figures come from a single machine
+with closed-loop users, so they describe the behaviour of the platform, not a production capacity.
+
+\begin{table}[!ht]
+\centering
+\small
+\setlength{\tabcolsep}{4pt}
+\begin{tabular}{@{}r r r r r r r r@{}}
+\toprule
+\textbf{Users} & \textbf{Plateau (s)} & \textbf{Requests} & \textbf{Req/s} & \textbf{Mean} & \textbf{P95} & \textbf{P99} & \textbf{Over 1\,s} \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Light read routes: parcels, one parcel, inspection candidates, profile}} \\
+10  & 120 & 187\,276 & 1\,562 & 6.3  & 9  & 11 & 0\% \\
+50  & 180 & 444\,228 & 2\,470 & 20.2 & 31 & 40 & 0\% \\
+100 & 180 & 442\,082 & 2\,458 & 40.6 & 64 & 92 & 0\% \\
+\midrule
+\multicolumn{8}{@{}l}{\emph{Tree list of one parcel (572 trees)}} \\
+10  & 121 & 1\,242 & 10.3 & 965   & 1\,095 & 1\,153 & 22\% \\
+50  & 124 & 1\,239 & 10.0 & 4\,837 & 4\,952 & 4\,968 & 100\% \\
+\bottomrule
+\end{tabular}
+\caption{Load test through the gateway (Apache JMeter, closed-loop users, plateau only). Times in milliseconds. Upper part: four
+light read routes; lower part: the tree list of a parcel of 572 trees (113\,kB per answer).}
+\label{tab:load}
+\end{table}
+
+\textbf{Example 4: replacing a model.} Because the models are ONNX files behind a fixed worker contract,
+adding a detector means placing its file and model card in the model folder; the card holds the threshold,
+the normalisation and the fingerprint checked at start-up. The Java services, the databases and the client
+are unchanged, and the next pipeline run rebuilds and tests only the parts that changed. The drone detector
+was replaced several times this way during the project.
+
+\section{Impact}
+\label{sec:impact}
+
+\textbf{From images to field work.} Crown detection and change detection usually end with a map or a score.
+OliveSmart carries the result to the field: each alert is a tree with a position, a history and a mission,
+and the inspector's answer is stored next to the algorithmic risk. This makes new questions answerable with
+the same software: how often a tree ranked high is confirmed in the field, which indicators precede a
+confirmed decline, and how an alert threshold should move with the inspection budget. Such field labels are
+what the models lack today; the platform collects them as a side effect of normal use.
+
+\textbf{A reference architecture for serving image models.} The platform is a complete, open example of
+deep-learning models becoming services in a larger system: an asynchronous job with a durable event and a
+dead-letter queue, a database per service, token checks at the edge and in the services with relay of the
+caller's identity, a resilience policy on inter-service calls, metrics and traces, and the same CI pipeline on
+two tools. Table~\ref{tab:position} positions OliveSmart with respect to two widely used open-source tree
+crown tools.
+
+\begin{table}[!ht]
+\centering
+\small
+\begin{tabular}{@{}p{2.3cm} p{3.2cm} p{3.2cm} p{3.6cm}@{}}
+\toprule
+\textbf{Criterion} & \textbf{DeepForest~\cite{deepforest}} & \textbf{Detectree2~\cite{detectree2}} & \textbf{OliveSmart} \\
+\midrule
+Main purpose & tree crown detection in airborne RGB images & tree crown delineation (Mask R-CNN) & tree-level monitoring of olive groves and inspection planning \\
+Form & Python package & Python package & web platform, six services and workers \\
+Time dimension & one image & one image & identities across dates, two-date comparison, history per tree \\
+Field workflow & none & none & risk levels, inspection missions, stored observations \\
+Delivery & package installation & package installation & Docker, GitHub Actions and Jenkins \\
+Licence & MIT & MIT & MIT \\
+\bottomrule
+\end{tabular}
+\caption{Positioning of OliveSmart with respect to representative open-source tree crown tools.}
+\label{tab:position}
+\end{table}
+
+\textbf{Quality and reproducibility.} The repository holds the services, the workers with their model files
+and cards, 361 automated tests (203 Java, 116 Python, 42 web client), the Jenkins and GitHub Actions
+pipelines and Docker files. The models come from a study in which the test
+data were set aside before training and read once.
+
+\textbf{Use.} OliveSmart was developed by engineering students and is at an early stage: its users are the
+authors, their supervisors and their course, where it serves as a case study in microservice design and
+model deployment. It has not been used by growers or inspection services, and we report no download or user
+figures. It has been evaluated on public images only, and its transfer to Moroccan groves remains a
+hypothesis to confirm in the field.
+
+\section{Conclusions}
+\label{sec:conclusions}
+
+OliveSmart turns aerial images of a parcel into a list of trees to inspect and stores what the inspector
+finds. Six services separate accounts and parcels, tree identities, analyses, risk and inspections; Python
+workers serve the crown and change models as ONNX files; REST, OpenFeign and RabbitMQ events connect them. The
+platform is built and tested by the same pipeline on GitHub Actions and Jenkins (9 parallel jobs, 361 tests),
+and its read routes stayed within a 95th-percentile latency of 64\,ms with 100 concurrent users, at about 2,460 requests
+per second and without error, while the tree list of a large parcel saturated at about 10 answers per second.
+
+The current version has clear limits. The satellite map is Esri imagery displayed with its attribution; it
+is not redistributed, and its terms of use forbid systematic harvesting, so an operational use would need a
+licensed source. Sentinel-2 is too coarse to follow single olive trees. The models are weaker outside the
+conditions they were trained on: on drone images of olive groves of an unseen type, the drone detector
+reaches a precision of 0.38 and a recall of 0.41. Part of the reference labels comes from reading images, not
+from field visits. The load figures come from a single machine with closed-loop users and describe the
+platform's behaviour, not a production capacity. Because every field inspection is stored as reference data,
+the platform can recalibrate its risk thresholds on confirmed observations, and the image source can be
+replaced behind the workers without changing the services.
+
+\section*{CRediT authorship contribution statement}
+
+\textbf{Salma Nazih:} Software (User Service, Tree Tracking, API Gateway, Eureka, shared API contract),
+Data curation (accounts, parcels and tree identities), Validation, Writing -- original draft,
+Writing -- review \& editing.
+\textbf{Yassine Gartite:} Software (Change Analysis, Decline Risk, Python workers and live detection),
+Methodology (deep-learning models), Investigation, Writing -- original draft, Writing -- review \& editing.
+\textbf{Abderrahmane Techa:} Software (web client, Field Inspection, continuous integration), Project
+administration, Visualization, Validation, Writing -- original draft, Writing -- review \& editing.
+\textbf{Mohamed Lachgar:} Supervision, Conceptualization, Writing -- review \& editing.
+
+\section*{Declaration of competing interest}
+
+The authors declare that they have no known competing financial interests or personal relationships that
+could have appeared to influence the work reported in this paper.
+
+\section*{Acknowledgements}
+
+We thank the authors of the public datasets OQDS and Olive\-Tree\-Crowns\-Db.
+
+\begin{thebibliography}{00}
+
+\bibitem{deepforest} B. G. Weinstein, S. Marconi, M. Aubry-Kientz, G. Vincent, H. Senyondo, E. P. White,
+DeepForest: A Python package for RGB deep learning tree crown delineation, Methods in Ecology and Evolution 11
+(12) (2020) 1743--1751.
+
+\bibitem{detectree2} J. G. C. Ball, S. H. M. Hickman, T. D. Jackson, X. J. Koay, J. Hirst, W. Jay,
+M. Archer, M. Aubry-Kientz, G. Vincent, D. A. Coomes, Accurate delineation of individual tree crowns in
+tropical forests from aerial RGB imagery using Mask R-CNN, Remote Sensing in Ecology and Conservation 9 (5)
+(2023) 641--655.
+
+\bibitem{yolo11} G. Jocher, J. Qiu, Ultralytics YOLO11, version 11.0.0 (2024),
+\url{https://github.com/ultralytics/ultralytics}.
+
+\bibitem{crownsdb} Y. Hnida et al., OliveTreeCrownsDb: a high-resolution UAV dataset for detection and
+segmentation in agricultural computer vision, Mendeley Data, v2 (2024).
+
+\bibitem{bromley} J. Bromley, I. Guyon, Y. LeCun, E. S\"ackinger, R. Shah, Signature verification using a
+``Siamese'' time delay neural network, in: Advances in Neural Information Processing Systems 6 (1993).
+
+\bibitem{daudt} R. C. Daudt, B. Le Saux, A. Boulch, Fully convolutional Siamese networks for change
+detection, in: IEEE International Conference on Image Processing (2018) 4063--4067.
+
+\bibitem{newman} S. Newman, Building Microservices, O'Reilly Media, 2015.
+
+\bibitem{richardson} C. Richardson, Microservices Patterns, Manning, 2018.
+
+\bibitem{sentinel2} M. Drusch et al., Sentinel-2: ESA's optical high-resolution mission for GMES operational
+services, Remote Sensing of Environment 120 (2012) 25--36.
+
+\bibitem{oqds} Crecco et al., Detecting olive quick decline syndrome: a satellite-based dataset for a case
+study in Apulia Region, Data in Brief 60 (2025). doi:10.1016/j.dib.2025.111615.
+
+\end{thebibliography}
+
+\section*{Current executable software version}
+
+OliveSmart is distributed as source code; the services and workers are built and started as described in
+the README of the repository given in Table~\ref{tab:metadata}. The model files are included in the
+repository.
+
+\end{document}
