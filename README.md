@@ -17,6 +17,7 @@ d'inspection. Ces états sont des priorités d'inspection, pas un diagnostic : l
 - [API](#api)
 - [Tests et intégration continue](#tests-et-intégration-continue)
 - [Résultats et limites](#résultats-et-limites)
+- [Reproduire les modèles](#reproduire-les-modèles)
 - [Données et crédits](#données-et-crédits)
 - [Équipe](#équipe)
 
@@ -243,6 +244,33 @@ Limites connues :
   image de drone, l'analyse détecte et suit les arbres mais ne calcule pas d'indicateur de changement (`OUT_OF_MODEL_DOMAIN`).
 - **Missions.** Le service n'a pas d'endpoint « lister les missions » (absent du cahier des charges) : l'interface retient
   dans le navigateur les missions qu'elle a créées.
+
+## Reproduire les modèles
+
+L'étude Deep Learning (données, découpages, entraînements, évaluations) est dans un dépôt à part :
+[Yagashirag77/Projet-Deep-Learning](https://github.com/Yagashirag77/Projet-Deep-Learning). Ce dépôt-ci ne contient que les
+modèles exportés en ONNX (`python-workers/models/`), chacun accompagné d'un fichier JSON : normalisation, seuil, provenance.
+
+Règles suivies pour chaque modèle :
+
+- **Découpage par région.** Les arbres d'une même zone restent dans la même partition, avec un tampon de 50 m entre
+  régions, pour qu'un arbre voisin ne se retrouve pas à la fois en apprentissage et en test.
+- **Réglages sur la validation seule.** Seuils et choix de modèle sont figés avant la lecture du test.
+- **Test lu une seule fois.** Les scripts de lecture refusent de tourner une seconde fois (`choix_fige.json`,
+  `test_ouvert.json`).
+- **Plusieurs graines.** Le Siamese CNN de l'application est un ensemble de 5 graines.
+
+```bash
+git clone https://github.com/Yagashirag77/Projet-Deep-Learning
+cd Projet-Deep-Learning && pip install -r requirements.txt
+python scripts/validation_regionale.py protocole      # régions et tampon de 50 m
+python scripts/validation_regionale.py entrainer      # réseaux, par région tenue à l'écart
+python scripts/validation_regionale.py classique      # références ML sur les mêmes vignettes
+python scripts/validation_regionale_eval.py scores    # AP par région
+```
+
+Versions : Python 3.12, PyTorch 2.15 (CUDA, RTX 4060), scikit-learn 1.9.1, ONNX Runtime 1.32. Le test
+`python-workers/tests/test_siamese_reference.py` vérifie que le worker redonne les scores de l'étude (écart maximal 1,5e-7).
 
 ## Données et crédits
 
