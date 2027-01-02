@@ -7,6 +7,6 @@ RUN apt-get update \
  && docker --version
 USER jenkins
 RUN jenkins-plugin-cli --plugins workflow-aggregator workflow-multibranch pipeline-model-definition git \
-    branch-api cloudbees-folder docker-workflow pipeline-stage-view
+    branch-api cloudbees-folder docker-workflow pipeline-stage-view pipeline-graph-view
 ENV JAVA_OPTS="-Djenkins.install.runSetupWizard=false"
 COPY init.groovy.d/ /usr/share/jenkins/ref/init.groovy.d/

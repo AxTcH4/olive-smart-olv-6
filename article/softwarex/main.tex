@@ -228,14 +228,17 @@ of the GitHub Actions workflow kept in the repository, runs on every push and pu
 its own Docker container: the web client (lint, type check, tests, production build), the Python workers
 (pytest) and the seven Java modules (Maven \texttt{verify}). The three services whose tests need a database
 get a throw-away MySQL 8.4 container attached to the job's network namespace, so that the tests reach it at
-\texttt{127.0.0.1:3306} exactly as on GitHub. Dockerfiles and a Docker Compose stack are provided for the
-services and the workers.
+\texttt{127.0.0.1:3306} exactly as on GitHub. The repository also ships the Jenkins server itself
+(\texttt{jenkins/docker/}, one Docker Compose command): it reads the GitHub repository every five minutes and
+builds \texttt{main} and \texttt{integration} after each merge. Dockerfiles and a Docker Compose stack are
+provided for the services and the workers.
 
 \begin{figure}[!ht]
 \centering
-\includegraphics[width=\textwidth]{figures/pipeline.pdf}
-\caption{Jenkins pipeline (\texttt{jenkins/ci.groovy}) with the result of a local run on the
-\texttt{integration} branch: nine parallel jobs, all successful, 361 tests, no failure.}
+\includegraphics[width=\textwidth]{figures/pipeline_jenkins.png}
+\caption{Build \#1 of branch \texttt{main} in the project's Jenkins (commit \texttt{e95d5e5} of the GitHub
+repository): the nine parallel jobs of \texttt{jenkins/ci.groovy} all passed in 11 minutes; on the right, the
+steps of the Decline Risk job.}
 \label{fig:pipeline}
 \end{figure}
 
