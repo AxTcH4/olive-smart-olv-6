@@ -60,7 +60,9 @@ drone, parcelle enregistrée, analyse temporelle, niveaux de risque et arbres à
 
 https://github.com/user-attachments/assets/7f19f536-556e-4580-9ef1-07c7af8c191e
 
-Première démonstration (import d'une image de drone, analyses, missions) : [screenshots/demo.webm](screenshots/demo.webm).
+Première démonstration (import d'une image de drone, analyses, missions) :
+
+https://github.com/user-attachments/assets/a9f1f3fa-bc45-4305-9c32-6b99b116fae4
 
 ## Architecture
 
