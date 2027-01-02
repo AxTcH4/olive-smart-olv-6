@@ -15,6 +15,11 @@ export function setAccessTokenProvider(provider: () => string | null) {
   accessTokenProvider = provider;
 }
 
+/** Current access token, for the streaming calls of `lib/api/live.ts`. */
+export function currentAccessToken(): string | null {
+  return accessTokenProvider();
+}
+
 /**
  * Single entry point for every Gateway call. Responses use the shared
  * `ApiResponse<T>` envelope of the `api-contract` module; `data` is validated
@@ -34,7 +39,8 @@ export async function request<T>(
   const headers: Record<string, string> = { Accept: "application/json" };
   const isForm = typeof FormData !== "undefined" && body instanceof FormData;
   if (body !== undefined && !isForm) headers["Content-Type"] = "application/json";
-  const token = accessTokenProvider();
+  // Login and registration are public: a stale token must never be sent with them (the Gateway answers 401).
+  const token = path.startsWith("/api/auth/") ? null : accessTokenProvider();
   if (token) headers.Authorization = `Bearer ${token}`;
 
   let response: Response;

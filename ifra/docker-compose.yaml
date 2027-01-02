@@ -1,7 +1,7 @@
 # Local stack: `docker compose -f ifra/docker-compose.yaml up -d --build gateway` (needs ifra/.env, see ../.env.example).
 # The Java services use ifra/Dockerfile.service with jars built on the host first, one service at a time:
 #   cd backend/<service> && JAVA_HOME=/usr/lib/jvm/temurin-25-jdk ./mvnw -o -DskipTests package
-# `up gateway` also starts mysql, eureka, user-service, tree-tracking, decline-risk and field-inspection;
+# `up gateway` also starts mysql, eureka, user-service, tree-tracking, decline-risk, field-inspection and workers;
 # rabbitmq is not needed (Decline Risk runs with MESSAGING_ENABLED=false). Stop with `docker compose -f ifra/docker-compose.yaml stop`.
 x-java: &java
   build:
@@ -160,11 +160,16 @@ services:
     environment:
       <<: *common-env
       JWT_SECRET: ${JWT_SECRET:?set it in ifra/.env (see ../.env.example)}
+      # workers Python (détection en direct /api/live/**) : service workers ci-dessous par défaut ;
+      # WORKERS_URL=http://host.docker.internal:8000 pour utiliser des workers lancés sur la machine hôte
+      WORKERS_URL: ${WORKERS_URL:-http://workers:8000}
+    extra_hosts: ["host.docker.internal:host-gateway"]
     ports: ["127.0.0.1:${DEMO_GATEWAY_PORT:-8080}:8080"]
     depends_on:
       eureka: {condition: service_healthy}
       user-service: {condition: service_healthy}
       field-inspection: {condition: service_healthy}
+      workers: {condition: service_healthy}
     healthcheck:
       test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/8080'"]
       interval: 5s
@@ -173,6 +178,19 @@ services:
       start_period: 30s
     mem_limit: 330m
 
+  workers:
+    # workers Python (FastAPI, ONNX Runtime) : couronnes, changements et mode en direct
+    build: {context: ../python-workers}
+    restart: "no"
+    environment:
+      OLIVESMART_THREADS: ${WORKERS_THREADS:-4}
+      OLIVESMART_LOG_LEVEL: INFO
+    volumes:
+      - workers-storage:/data/storage
+    ports: ["127.0.0.1:${DEMO_WORKERS_PORT:-8000}:8000"]
+    mem_limit: 2g
+
 volumes:
+  workers-storage:
   mysql-data:
   rabbitmq-data:

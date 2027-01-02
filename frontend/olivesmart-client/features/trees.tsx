@@ -56,7 +56,7 @@ export function TreesPage() {
       {!ready ? (
         <EmptyState title="Choisissez une parcelle" />
       ) : (
-        <QueryView query={trees} empty="Aucun arbre suivi sur cette parcelle">
+        <QueryView query={trees} empty="Aucun arbre suivi sur cette parcelle : lancez d’abord une analyse temporelle, elle enregistre les arbres détectés.">
           {(list) => (
             <div className="space-y-4">
               <ParcelMap points={points} />
@@ -107,7 +107,7 @@ export function RisksPage() {
       {!ready ? (
         <EmptyState title="Choisissez une parcelle" />
       ) : (
-        <QueryView query={risks} empty="Aucune évaluation de risque pour cette parcelle">
+        <QueryView query={risks} empty="Aucune évaluation de risque pour cette parcelle : lancez d’abord une analyse temporelle sur deux dates.">
           {(list) => <RiskTable showTree risks={[...list].sort((a, b) => b.declineScore - a.declineScore)} />}
         </QueryView>
       )}

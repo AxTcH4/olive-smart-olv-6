@@ -1,7 +1,7 @@
 "use client";
 
 import { zodResolver } from "@hookform/resolvers/zod";
-import { CalendarRange, ImageUp, Pencil } from "lucide-react";
+import { CalendarRange, ImageUp, Pencil, PenTool, Radar } from "lucide-react";
 import Link from "next/link";
 import { useParams, useRouter } from "next/navigation";
 import { useMemo, useState } from "react";
@@ -25,9 +25,11 @@ import { useQuery } from "@/hooks/use-query";
 import { api } from "@/lib/api";
 import type { ParcelDraft } from "@/lib/api/contract";
 import { errorMessage } from "@/lib/api/errors";
-import { formatDate, treeName, treeStatus } from "@/lib/labels";
+import { formatDate, formatNumber, riskStatus, treeName, treeStatus } from "@/lib/labels";
+import { areaHa, roundHa } from "@/lib/geo";
 import { parcelSchema } from "@/lib/validation";
-import type { Parcel, Tree } from "@/types/domain";
+import type { Parcel, RiskAssessmentResponse, Tree } from "@/types/domain";
+import { ParcelTabs, riskColor, useParcelSpace } from "./parcel-space";
 
 function ParcelsNotice() {
   return (
@@ -43,25 +45,34 @@ export function ParcelsPage() {
   return (
     <>
       <PageHeader
-        title="Parcelles"
-        description="Vos parcelles agricoles et leur délimitation géographique."
+        title="Mes parcelles"
+        description="Vos parcelles agricoles et leur délimitation géographique. Chaque parcelle regroupe ses arbres, ses analyses, son niveau de risque et les arbres à inspecter."
         actions={
-          <Button asChild>
-            <Link href="/parcelles/nouvelle">
-              <ImageUp /> Importer une parcelle
-            </Link>
-          </Button>
+          <>
+            <Button asChild variant="outline">
+              <Link href="/parcelles/nouvelle">
+                <ImageUp /> Importer une parcelle
+              </Link>
+            </Button>
+            <Button asChild>
+              <Link href="/direct">
+                <PenTool /> Dessiner une parcelle
+              </Link>
+            </Button>
+          </>
         }
       />
       {!api.supports.parcels && <ParcelsNotice />}
       <QueryView query={parcels}>
         {(list) =>
           list.length === 0 ? (
-            <EmptyState title="Aucune parcelle">Importez une image drone : son emprise devient la parcelle.</EmptyState>
+            <EmptyState title="Aucune parcelle">
+              Dessinez une parcelle dans la détection en direct, ou importez une image drone : son emprise devient la parcelle.
+            </EmptyState>
           ) : (
             <div className="space-y-4">
               <ParcelMap shapes={list.map((p) => ({ id: p.id, name: p.name, geometry: p.geometry }))} />
-              <DataTable head={["Parcelle", "Créée le", "Modifiée le"]}>
+              <DataTable head={["Parcelle", "Surface", "Créée le", "Modifiée le", ""]}>
                 {list.map((p) => (
                   <tr key={p.id}>
                     <td>
@@ -69,8 +80,14 @@ export function ParcelsPage() {
                         {p.name}
                       </Link>
                     </td>
+                    <td className="tabular-nums">{formatNumber(roundHa(areaHa(p.geometry)))} ha</td>
                     <td>{formatDate(p.createdAt)}</td>
                     <td>{formatDate(p.updatedAt)}</td>
+                    <td className="text-right">
+                      <Link className={linkClass} href={`/direct?parcelle=${encodeURIComponent(p.id)}`}>
+                        Détecter en direct
+                      </Link>
+                    </td>
                   </tr>
                 ))}
               </DataTable>
@@ -230,10 +247,16 @@ export function ParcelEditPage() {
   );
 }
 
-export function TreeTable({ trees }: { trees: Tree[] }) {
+export function TreeTable({ trees, risks }: { trees: Tree[]; risks?: Map<string, RiskAssessmentResponse> }) {
+  // Avec les risques (espace parcelle), les arbres les plus à risque viennent en premier.
+  const rows = risks
+    ? [...trees].sort((a, b) => (risks.get(b.id)?.declineScore ?? -1) - (risks.get(a.id)?.declineScore ?? -1))
+    : trees;
   return (
-    <DataTable head={["Arbre", "Statut de suivi", "Latitude", "Longitude"]}>
-      {trees.map((t) => (
+    <DataTable
+      head={["Arbre", "Statut de suivi", ...(risks ? ["Dernier niveau de risque", "Score"] : []), "Latitude", "Longitude"]}
+    >
+      {rows.map((t) => (
         <tr key={t.id}>
           <td>
             <Link className={linkClass} href={`/arbres/${t.id}`}>
@@ -243,6 +266,7 @@ export function TreeTable({ trees }: { trees: Tree[] }) {
           <td>
             <StatusBadge labels={treeStatus} value={t.status} />
           </td>
+          {risks && <RiskCells risk={risks.get(t.id)} />}
           <td>{t.representativeLatitude.toFixed(5)}</td>
           <td>{t.representativeLongitude.toFixed(5)}</td>
         </tr>
@@ -251,13 +275,33 @@ export function TreeTable({ trees }: { trees: Tree[] }) {
   );
 }
 
-export const treePoints = (trees: Tree[]) =>
-  trees.map((t) => ({
-    id: t.id,
-    latitude: t.representativeLatitude,
-    longitude: t.representativeLongitude,
-    label: treeName(t.id),
-  }));
+function RiskCells({ risk }: { risk?: RiskAssessmentResponse }) {
+  return risk ? (
+    <>
+      <td>
+        <StatusBadge labels={riskStatus} value={risk.status} />
+      </td>
+      <td className="tabular-nums">{formatNumber(Math.round(risk.declineScore * 100) / 100)}</td>
+    </>
+  ) : (
+    <>
+      <td className="text-muted-foreground">Non évalué</td>
+      <td>—</td>
+    </>
+  );
+}
+
+export const treePoints = (trees: Tree[], risks?: Map<string, RiskAssessmentResponse>) =>
+  trees.map((t) => {
+    const r = risks?.get(t.id);
+    return {
+      id: t.id,
+      latitude: t.representativeLatitude,
+      longitude: t.representativeLongitude,
+      label: r ? `${treeName(t.id)} · ${riskStatus[r.status].label}` : treeName(t.id),
+      ...(risks ? { color: riskColor(r?.status) } : {}),
+    };
+  });
 
 export function ParcelDetailPage() {
   const { parcelId } = useParams<{ parcelId: string }>();
@@ -267,13 +311,19 @@ export function ParcelDetailPage() {
     () => parcel.data && [{ id: parcel.data.id, name: parcel.data.name, geometry: parcel.data.geometry }],
     [parcel.data],
   );
-  const points = useMemo(() => trees.data && treePoints(trees.data), [trees.data]);
+  const space = useParcelSpace(parcelId);
+  const points = useMemo(() => trees.data && treePoints(trees.data, space.latest), [trees.data, space.latest]);
 
   return (
     <>
       <PageHeader
         title={parcel.data?.name ?? "Parcelle"}
-        back={{ href: "/parcelles", label: "Parcelles" }}
+        back={{ href: "/parcelles", label: "Mes parcelles" }}
+        description={
+          parcel.data
+            ? `${formatNumber(roundHa(areaHa(parcel.data.geometry)))} ha · créée le ${formatDate(parcel.data.createdAt)}`
+            : undefined
+        }
         actions={
           <>
             {api.supports.parcels && (
@@ -286,6 +336,11 @@ export function ParcelDetailPage() {
             <Button asChild variant="outline">
               <Link href={`/risques?parcelId=${parcelId}`}>Niveaux de risque</Link>
             </Button>
+            <Button asChild variant="outline">
+              <Link href={`/direct?parcelle=${encodeURIComponent(parcelId)}`}>
+                <Radar /> Détecter en direct
+              </Link>
+            </Button>
             <Button asChild>
               <Link href={`/analyses/nouvelle?parcelId=${parcelId}`}>
                 <CalendarRange /> Lancer une analyse
@@ -295,15 +350,23 @@ export function ParcelDetailPage() {
         }
       />
       {!api.supports.parcels && <ParcelsNotice />}
-      <div className="space-y-4">
-        {(parcel.data || parcel.error || parcel.loading) && (
-          <QueryView query={parcel}>{() => <ParcelMap shapes={shapes} points={points} />}</QueryView>
-        )}
-        <h2 className="text-lg font-semibold">Arbres suivis</h2>
-        <QueryView query={trees} empty="Aucun arbre suivi sur cette parcelle">
-          {(list) => <TreeTable trees={list} />}
-        </QueryView>
-      </div>
+      <ParcelTabs
+        space={space}
+        treeCount={trees.data?.length}
+        map={
+          (parcel.data || parcel.error || parcel.loading) && (
+            <QueryView query={parcel}>{() => <ParcelMap shapes={shapes} points={points} />}</QueryView>
+          )
+        }
+        trees={
+          <QueryView
+            query={trees}
+            empty="Aucun arbre suivi sur cette parcelle : lancez d’abord une analyse temporelle, elle enregistre les arbres détectés."
+          >
+            {(list) => <TreeTable trees={list} risks={space.latest} />}
+          </QueryView>
+        }
+      />
     </>
   );
 }

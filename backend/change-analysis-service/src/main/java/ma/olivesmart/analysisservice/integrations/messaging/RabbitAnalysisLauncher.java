@@ -33,7 +33,8 @@ public class RabbitAnalysisLauncher implements AnalysisLauncher {
 
     @Override
     public void launch(AnalysisJob job, Map<String, Object> parcelGeometry) {
-        AnalysisRequestedPayload payload = new AnalysisRequestedPayload(job.getId(), job.getParcelId(), job.getDateFrom(), job.getDateTo());
+        AnalysisRequestedPayload payload = new AnalysisRequestedPayload(job.getId(), job.getParcelId(), job.getDateFrom(), job.getDateTo(),
+                parcelGeometry);
         try {
             publisher.publish(IntegrationEvent.of(IntegrationEvent.ANALYSIS_REQUESTED, job.getId(), payload));
         } catch (AmqpException e) {

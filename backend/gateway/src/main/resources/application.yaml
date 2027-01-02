@@ -41,6 +41,15 @@ spring:
               predicates:
                 - Path=/api/trees/*/risk-assessments,/api/parcels/*/risk-assessments
 
+            # Détection en direct (carte satellite, drone) : workers Python, réponses en flux NDJSON.
+            # Les workers ne sont pas inscrits dans Eureka : leur adresse vient de WORKERS_URL.
+            - id: live-detection
+              uri: ${WORKERS_URL:http://localhost:8000}
+              predicates:
+                - Path=/api/live/**
+              filters:
+                - RewritePath=/api/live/(?<segment>.*), /live/$\{segment}
+
             - id: change-analysis-service
               uri: lb://CHANGE-ANALYSIS-SERVICE
               predicates:

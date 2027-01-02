@@ -113,8 +113,8 @@ class AnalysisJobApiTest {
         });
     }
 
-    private static UUID acquisitionIdOf(String reference, String date) {
-        return UUID.nameUUIDFromBytes(("LOCAL_ARCHIVE:" + reference + ":" + date).getBytes(StandardCharsets.UTF_8));
+    private UUID acquisitionIdOf(String reference, String date) {
+        return UUID.nameUUIDFromBytes(("LOCAL_ARCHIVE:" + reference + ":" + date + ":" + parcelId).getBytes(StandardCharsets.UTF_8));
     }
 
     private String createJob(String from, String to) throws Exception {

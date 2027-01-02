@@ -1,0 +1,42 @@
+{
+ "nom": "couronnes_drone_v4",
+ "description": "YOLO11n à deux classes (0 couronne d'olivier, 1 autre arbre), affiné depuis la v2 sur OliveTreeCrownsDb (Meknès) + ICAERUS (Pouilles) + Grèce champ A + vérité des tests v2/v3 (Bracone, Castell, Fkih) + fenêtres OpenAerialMap CC BY vérifiées (Calabre, Malaga, village grec, Monténégro) + copies à ombres longues et mosaïques de petits arbres ; NMS sans classe, on garde les boîtes dont la classe la plus probable est olivier",
+ "sha256": "1da3ed9f769e41b1fbb9753c682a791ca40e65a61cd44a547aa2886ae52ffe36",
+ "seuil_score": 0.2,
+ "cible_echelle_px": 80.0,
+ "echelle_remesures": 0,
+ "echelles_passes": [
+  1.0
+ ],
+ "tta_miroir": false,
+ "fusion_couronnes_coupees": null,
+ "suivi": {
+  "gate_fraction": 0.45,
+  "merge_fraction": 0.6,
+  "min_view_ratio": 0.3333333333333333
+ },
+ "entree": "images 1x3x640x640, sortie 1x6x8400 (4 boîte + 2 classes), tuiles 912 x 608 recouvrement 320",
+ "choix": "réglage fixé sur le développement seul (validation Meknès + Pouilles en boîtes, fenêtres v4 de développement et bandes Bracone/Castell du test v3 en points) : critère = moitié F1 boîtes moyen + moitié F1 points ; parmi les réglages à moins de 0,005 du meilleur, le plus rapide (une passe, pas de remesure) avec le meilleur F1 Meknès/Pouilles : seuil 0,20 ; suivi repris de la v3 sans nouveau réglage",
+ "developpement": {
+  "grille": {
+   "meknes_f1": 0.9129,
+   "pouilles_f1": 0.9079,
+   "dev_points_p_r_f1": [
+    0.76,
+    0.5938,
+    0.6667
+   ],
+   "critere": 0.7885
+  },
+  "meknes_video_reconstituee_gsd_connu": {
+   "vp": 974,
+   "fp": 50,
+   "fn": 13,
+   "precision": 0.9512,
+   "rappel": 0.9868,
+   "f1": 0.9687
+  },
+  "latence_s_mediane_2400x1600_8_fils": 1.969
+ },
+ "licence": "Poids dérivés d'Ultralytics YOLO11 (AGPL-3.0) ; données OliveTreeCrownsDb (CC BY 4.0), ICAERUS Zenodo 13149720 (CC BY 4.0), Mamalis et al. Zenodo 8144164 (CC BY 4.0), orthomosaïques OpenAerialMap (CC BY 4.0, voir SOURCES.txt) : citer ; 3 images Pexels (non redistribuées)"
+}

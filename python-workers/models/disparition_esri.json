@@ -1,0 +1,20 @@
+{
+  "nom": "disparition_esri",
+  "version": 1,
+  "description": "Combinaison par régression logistique de la probabilité du Siamese Esri (siamese_esri.json) et du pic de corrélation locale entre les deux dates autour de l'arbre (gris passe-haut, fenêtre de 20 m, recherche à ±2,5 m) : priorité d'inspection pour un arbre ancien non retrouvé",
+  "variables": ["logit(probabilité Siamese Esri, bornée à [1e-4, 1-1e-4])", "log(1 - pic de corrélation, borné à [-0,99 ; 0,99])"],
+  "coefficients": [1.0091497076390683, 2.6777144679689404],
+  "constante": 3.098279913115407,
+  "pic_manquant": 0.8348442316055298,
+  "fenetre_demi_m": 10.0,
+  "recherche_m": 2.5,
+  "seuil": 0.32155634207308725,
+  "bas_bande_verifier": 0.2285197504622931,
+  "reglage": "blocs Wayback val des Pouilles (26/10/2018 -> 07/08/2021, vérité OQDS), seuil : 36 alertes sur 2 975 arbres présents val",
+  "test_lu_une_fois": {
+    "a_35_alertes_sur_2870": {"combinaison": "60/141", "siamese_seul": "43/141"},
+    "pr_auc": {"combinaison": 0.5029, "siamese_seul": 0.4034},
+    "au_seuil": {"combinaison": "83/141 pour 74 alertes", "siamese_seul": "42/141 pour 35 alertes"}
+  },
+  "provenance": {"script": "Project-JEE_DL/scripts/disparition_v2.py", "choix": "outputs/disparition_v2/choix_fige.json (empreinte bf3f430263ff02b4)", "test": "outputs/disparition_v2/test.json"}
+}

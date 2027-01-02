@@ -5,10 +5,12 @@ import {
   ClipboardList,
   Database,
   Leaf,
+  Map as MapIcon,
+  LayoutDashboard,
   ListChecks,
   LogOut,
-  Map as MapIcon,
   Menu,
+  Radar,
   ShieldAlert,
   TreeDeciduous,
   UserRound,
@@ -17,7 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { usePathname, useRouter } from "next/navigation";
-import { Suspense, useEffect, useState, type ReactNode } from "react";
+import { Fragment, Suspense, useEffect, useState, type ReactNode } from "react";
 import { ErrorAlert, Loading } from "@/components/common";
 import { Button } from "@/components/ui/button";
 import { api } from "@/lib/api";
@@ -27,23 +29,27 @@ import { cn } from "@/lib/utils";
 import { DemoBanner } from "./demo-banner";
 import { useSession } from "./session";
 
-const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean }[] = [
-  { href: "/parcelles", label: "Parcelles", icon: MapIcon },
-  { href: "/analyses", label: "Analyse temporelle", icon: CalendarRange },
-  { href: "/arbres", label: "Suivi des arbres", icon: TreeDeciduous },
-  { href: "/risques", label: "Niveau de risque", icon: ShieldAlert },
-  { href: "/inspections/candidats", label: "Arbres à inspecter", icon: ListChecks },
-  { href: "/inspections/missions", label: "Missions d’inspection", icon: ClipboardList },
-  { href: "/donnees-de-reference", label: "Données de référence", icon: Database },
-  { href: "/profil", label: "Profil", icon: UserRound },
-  { href: "/administration/utilisateurs", label: "Administration des utilisateurs", icon: Users, admin: true },
+// Rubriques calées sur les processus du rapport (PM01 à PM06) ; chaque page existante garde sa route.
+const NAV: { href: string; label: string; icon: LucideIcon; admin?: boolean; group: string }[] = [
+  { href: "/vue-d-ensemble", label: "Vue d’ensemble", icon: LayoutDashboard, group: "Accueil" },
+  { href: "/parcelles", label: "Mes parcelles", icon: MapIcon, group: "Parcelles" },
+  { href: "/direct", label: "Détection en direct", icon: Radar, group: "Parcelles" },
+  { href: "/analyses", label: "Analyses temporelles", icon: CalendarRange, group: "Suivi" },
+  { href: "/arbres", label: "Suivi des arbres", icon: TreeDeciduous, group: "Suivi" },
+  { href: "/risques", label: "Niveau de risque", icon: ShieldAlert, group: "Suivi" },
+  { href: "/inspections/candidats", label: "Arbres à inspecter", icon: ListChecks, group: "Terrain" },
+  { href: "/inspections/missions", label: "Missions d’inspection", icon: ClipboardList, group: "Terrain" },
+  { href: "/donnees-de-reference", label: "Données de référence", icon: Database, group: "Terrain" },
+  { href: "/profil", label: "Profil", icon: UserRound, group: "Compte" },
+  { href: "/administration/utilisateurs", label: "Administration des utilisateurs", icon: Users, admin: true, group: "Compte" },
 ];
 
 function NavLinks({ isAdmin, onNavigate }: { isAdmin: boolean; onNavigate: () => void }) {
   const pathname = usePathname();
-  return NAV.filter((item) => !item.admin || isAdmin).map(({ href, label, icon: Icon }) => {
+  const items = NAV.filter((item) => !item.admin || isAdmin);
+  return items.map(({ href, label, icon: Icon, group }, i) => {
     const active = pathname === href || pathname.startsWith(`${href}/`);
-    return (
+    const link = (
       <Link
         key={href}
         href={href}
@@ -57,6 +63,15 @@ function NavLinks({ isAdmin, onNavigate }: { isAdmin: boolean; onNavigate: () =>
         <Icon className="size-4 shrink-0" />
         {label}
       </Link>
+    );
+    if (i > 0 && items[i - 1].group === group) return link;
+    return (
+      <Fragment key={href}>
+        <p className="px-3 pt-3 pb-1 text-[11px] font-medium tracking-wide text-muted-foreground uppercase first:pt-0">
+          {group}
+        </p>
+        {link}
+      </Fragment>
     );
   });
 }
@@ -93,7 +108,7 @@ export function AppShell({ children }: { children: ReactNode }) {
       <div className="flex flex-1 flex-col lg:flex-row">
         <aside className="border-b bg-card lg:w-64 lg:shrink-0 lg:border-r lg:border-b-0">
           <div className="flex items-center justify-between p-4">
-            <Link href="/parcelles" className="flex items-center gap-2 text-lg font-semibold">
+            <Link href="/direct" className="flex items-center gap-2 text-lg font-semibold">
               <Leaf className="size-5 text-primary" /> OliveSmart
             </Link>
             <Button

@@ -1,0 +1,62 @@
+{
+  "nom": "siamese_esri",
+  "version": 2,
+  "description": "Ensemble de 5 Siamese CNN (architecture v2, graines 0-4), patch de 24 m, entraîné sur les paires OQDS train recalées 2019 -> 2021 (étiquettes nettoyées au NDVI) avec une augmentation qui simule le rendu Esri World Imagery et un sol herbeux ou sec : disparition apparente d'une couronne entre deux dates sur des tuiles Esri Wayback",
+  "domaine": "Entraîné : OQDS WorldView-2 RGB 8 bits, 0,5 m, Pouilles, 2019-2021 (blocs train). Réglé : blocs val OQDS et blocs val Wayback (GeoEye-1 26/10/2018 -> WorldView-2 07/08/2021, Pouilles)",
+  "patch_px": 48,
+  "resolution_m": 0.5,
+  "entrees_onnx": [
+    "patch_2019",
+    "patch_2021"
+  ],
+  "normalisation": {
+    "mean": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "std": [
+      1.0,
+      1.0,
+      1.0
+    ],
+    "dans_le_graphe": "patch",
+    "entree": "pixels 8 bits / 255"
+  },
+  "seuil": 0.4146932065486908,
+  "bande_G3": [
+    0.2111644297838211,
+    0.6813392043113708
+  ],
+  "G1_noir_max": 0.2,
+  "G2_dlum_bloc": [
+    -24.991726240234378,
+    21.3184297949219
+  ],
+  "G4_taux_alerte_lot": [
+    0.01291238943766544,
+    0.07747433662599264
+  ],
+  "G5": {
+    "fenetre_px": 512,
+    "pic_min": 0.08,
+    "decalage_max_px": 1.0
+  },
+  "bloc_m": 250.0,
+  "fichiers": {
+    "siamese_esri_seed0.onnx": "9c5d72fb0b243432aa7f036bca80edca90161129fcee7d9d4e6b1880a38114b8",
+    "siamese_esri_seed1.onnx": "bfe186a040a170e7047321ed9ecd2e9028723ac1758b88280ceb3de5a3434583",
+    "siamese_esri_seed2.onnx": "811f696f9ce9bd0a6e5a03acbbc75becc42bb216e9b3d18d68a41af68890be06",
+    "siamese_esri_seed3.onnx": "af8a515834b771a442efae1acf8125645d956572dce6704c087f22adf142bef5",
+    "siamese_esri_seed4.onnx": "ec4969315682ff2c5a1e4a87b2bddcf9e1ad665f461713b3df57662aab161a80"
+  },
+  "provenance": {
+    "script": "Project-JEE_DL/scripts/siamese_esri_recale.py",
+    "variante": "rec48_clean_herbe",
+    "choix": "outputs/siamese_robuste/recale/choix_figes.json",
+    "test": "outputs/siamese_robuste/recale/test.json",
+    "plafond": "outputs/siamese_robuste/plafond/",
+    "controle_onnx": "outputs/siamese_robuste/recale/controle_onnx.json",
+    "ancien_modele": "outputs/siamese_robuste/ancien/ (version 1, patch 32 px, seuil 0.4096)"
+  }
+}
