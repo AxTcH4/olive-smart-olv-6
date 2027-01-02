@@ -53,7 +53,14 @@ Google Maps.
 |---|---|
 | ![Espace parcelle : synthèse, carte des arbres colorés par niveau de risque](screenshots/app-espace-parcelle.jpg) | ![Deux dates, avril 2023 et juin 2025 : 1 arbre disparu, 3 à vérifier](screenshots/app-deux-dates.jpg) |
 
-Vidéo du parcours (connexion, import, analyses, risques, missions) : [screenshots/demo.webm](screenshots/demo.webm).
+### Démonstration
+
+Parcours complet (2 min 43) : recherche d'un lieu, parcelle dessinée et détectée, comparaison de deux dates, photos de
+drone, parcelle enregistrée, analyse temporelle, niveaux de risque et arbres à inspecter.
+
+https://github.com/user-attachments/assets/7f19f536-556e-4580-9ef1-07c7af8c191e
+
+Première démonstration (import d'une image de drone, analyses, missions) : [screenshots/demo.webm](screenshots/demo.webm).
 
 ## Architecture
 
