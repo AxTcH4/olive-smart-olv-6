@@ -1,0 +1,17 @@
+# Jenkins local du projet : docker compose -f jenkins/docker/docker-compose.yml up -d --build
+# Interface sur http://localhost:8095 (liee a 127.0.0.1 : pas d'authentification, usage local seulement).
+services:
+  jenkins:
+    build: .
+    image: olivesmart-jenkins
+    container_name: olivesmart-jenkins
+    ports:
+      - "127.0.0.1:8095:8080"
+    group_add:
+      - "0"
+    volumes:
+      - jenkins-home:/var/jenkins_home
+      - /var/run/docker.sock:/var/run/docker.sock
+    restart: unless-stopped
+volumes:
+  jenkins-home:

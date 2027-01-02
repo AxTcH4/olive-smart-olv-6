@@ -228,14 +228,17 @@ of the GitHub Actions workflow kept in the repository, runs on every push and pu
 its own Docker container: the web client (lint, type check, tests, production build), the Python workers
 (pytest) and the seven Java modules (Maven \texttt{verify}). The three services whose tests need a database
 get a throw-away MySQL 8.4 container attached to the job's network namespace, so that the tests reach it at
-\texttt{127.0.0.1:3306} exactly as on GitHub. Dockerfiles and a Docker Compose stack are provided for the
-services and the workers.
+\texttt{127.0.0.1:3306} exactly as on GitHub. The repository also ships the Jenkins server itself
+(\texttt{jenkins/docker/}, one Docker Compose command): it reads the GitHub repository every five minutes and
+builds \texttt{main} and \texttt{integration} after each merge. Dockerfiles and a Docker Compose stack are
+provided for the services and the workers.
 
 \begin{figure}[!ht]
 \centering
-\includegraphics[width=\textwidth]{figures/pipeline.pdf}
-\caption{Jenkins pipeline (\texttt{jenkins/ci.groovy}) with the result of a local run on the
-\texttt{integration} branch: nine parallel jobs, all successful, 361 tests, no failure.}
+\includegraphics[width=\textwidth]{figures/pipeline_jenkins.png}
+\caption{Build \#1 of branch \texttt{main} in the project's Jenkins (commit \texttt{e95d5e5} of the GitHub
+repository): the nine parallel jobs of \texttt{jenkins/ci.groovy} all passed in 11 minutes; on the right, the
+steps of the Decline Risk job.}
 \label{fig:pipeline}
 \end{figure}
 
@@ -438,7 +441,8 @@ is not redistributed, and its terms of use forbid systematic harvesting, so an o
 licensed source. Sentinel-2 is too coarse to follow single olive trees. The models are weaker outside the
 conditions they were trained on: on drone images of olive groves of an unseen type, the drone detector
 reaches a precision of 0.38 and a recall of 0.41. Part of the reference labels comes from reading images, not
-from field visits. The load figures come from a single machine with closed-loop users and describe the
+from field visits; a blind human re-reading of 300 test points agreed with them on 87.5\% of the points not
+marked uncertain (Cohen's $\kappa$ 0.80). The load figures come from a single machine with closed-loop users and describe the
 platform's behaviour, not a production capacity. Because every field inspection is stored as reference data,
 the platform can recalibrate its risk thresholds on confirmed observations, and the image source can be
 replaced behind the workers without changing the services.

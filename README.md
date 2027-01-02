@@ -3,7 +3,10 @@
 Suivi des oliviers arbre par arbre à partir d'images aériennes, pour savoir lesquels inspecter en priorité sur le terrain.
 Projet OLV-6, EMSI Marrakech.
 
-![Détection en direct sur une parcelle près de Meknès : 884 oliviers détectés en 2,3 s](screenshots/app-direct-satellite.jpg)
+https://github.com/user-attachments/assets/7f19f536-556e-4580-9ef1-07c7af8c191e
+
+*Parcours complet en 2 min 43 : recherche d'un lieu, parcelle dessinée et détectée, comparaison de deux dates, photos de
+drone, parcelle enregistrée, analyse temporelle, niveaux de risque et arbres à inspecter.*
 
 On dessine une parcelle sur la carte satellite. Les oliviers sont détectés en quelques secondes et chacun reçoit un état
 visuel (vigoureux, à surveiller, clairsemé). Sur deux dates, l'application liste les arbres disparus ou à vérifier. La
@@ -51,16 +54,11 @@ Ouvrir `http://localhost:3000`. Pour la plateforme complète (services Java, MyS
 La recherche de lieu accepte un nom (douar, commune), des coordonnées décimales ou en degrés-minutes-secondes, et un lien
 Google Maps.
 
+![Détection en direct sur une parcelle près de Meknès : 884 oliviers détectés en 2,3 s](screenshots/app-direct-satellite.jpg)
+
 | Espace d'une parcelle | Comparaison de deux dates |
 |---|---|
 | ![Espace parcelle : synthèse, carte des arbres colorés par niveau de risque](screenshots/app-espace-parcelle.jpg) | ![Deux dates, avril 2023 et juin 2025 : 1 arbre disparu, 3 à vérifier](screenshots/app-deux-dates.jpg) |
-
-### Démonstration
-
-Parcours complet (2 min 43) : recherche d'un lieu, parcelle dessinée et détectée, comparaison de deux dates, photos de
-drone, parcelle enregistrée, analyse temporelle, niveaux de risque et arbres à inspecter.
-
-https://github.com/user-attachments/assets/7f19f536-556e-4580-9ef1-07c7af8c191e
 
 Première démonstration (import d'une image de drone, analyses, missions) :
 
@@ -237,7 +235,9 @@ Limites connues :
 
 - **Hors de la zone d'entraînement, les modèles sont moins bons.** Une région, une saison ou un type de plantation
   différent fait baisser les scores ; le transfert au Maroc reste une hypothèse à confirmer sur le terrain.
-- **Étiquettes.** Une partie des vérités de test vient de lectures d'images, pas de visites de terrain.
+- **Étiquettes.** Une partie des vérités de test vient de lectures d'images, pas de visites de terrain. Une relecture
+  humaine à l'aveugle de 300 points des tests de disparition donne 87,5 % d'accord avec ces lectures (kappa 0,80) et
+  confirme 111 disparitions sur 128.
 - **Sentinel-2 n'est pas utilisable pour compter les arbres.** À 10 m par pixel, une couronne (3 à 6 m) est plus petite
   qu'un pixel : le worker refuse ces images (`INCOMPATIBLE_RESOLUTION`). La recherche Sentinel-2 est codée mais n'a pas été
   testée de bout en bout (pas d'identifiants Copernicus).
