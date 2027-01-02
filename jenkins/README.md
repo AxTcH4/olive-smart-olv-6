@@ -42,3 +42,21 @@ et déclencheurs sont les mêmes. Aucune vérification n'est ajoutée, retirée 
 3. Nouvel élément, **Multibranch Pipeline** :
    - Branch Sources : GitHub, dépôt de l'équipe ; découvrir les branches et les pull requests ;
    - Build Configuration : *by Jenkinsfile*, **Script Path `jenkins/ci.groovy`**.
+
+## Jenkins du projet, prêt à l'emploi
+
+`jenkins/docker/` contient un Jenkins déjà configuré : client Docker, plugins du pipeline et job multibranche
+`olivesmart` sur le dépôt GitHub de l'équipe (branches `main` et `integration`, script `jenkins/ci.groovy`).
+
+```bash
+docker compose -f jenkins/docker/docker-compose.yml up -d --build
+```
+
+- Interface : `http://localhost:8095`, job `olivesmart`. Le port n'est ouvert que sur la machine locale.
+- Le dépôt est relu toutes les 5 minutes : un push ou un merge sur `main` ou `integration` lance un build sans webhook.
+- Les jobs tournent dans des conteneurs frères, grâce au socket Docker de la machine monté dans Jenkins.
+- Arrêt : `docker compose -f jenkins/docker/docker-compose.yml down` (ajouter `-v` pour effacer l'historique des builds).
+
+Premier passage sur le dépôt GitHub (2 janvier 2027) : `main` et `integration` réussis, 9 jobs sur 9 chacun, en 11 minutes.
+
+![Job olivesmart dans Jenkins : branches main et integration réussies](../screenshots/jenkins-olivesmart.jpg)
