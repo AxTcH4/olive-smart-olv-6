@@ -11,6 +11,16 @@ import { cn } from "@/lib/utils";
 import { STATE_COLORS } from "./colors";
 import type { PolygonGeometry } from "@/types/domain";
 
+// Carré centré sur (lat, lon), de demi-côté halfM mètres : les arbres sont dessinés en carrés, pas en cercles.
+function squareBounds(lat: number, lon: number, halfM: number): L.LatLngBoundsExpression {
+  const dLat = halfM / 111_320;
+  const dLon = halfM / (111_320 * Math.cos((lat * Math.PI) / 180));
+  return [
+    [lat - dLat, lon - dLon],
+    [lat + dLat, lon + dLon],
+  ];
+}
+
 export interface SatelliteMapProps {
   /** Parcel outline to show (and to edit when drawing is enabled). */
   parcel?: PolygonGeometry | null;
@@ -90,7 +100,8 @@ export default function SatelliteMap({
         weight: 2,
         fillOpacity: 0.05,
       });
-      instance.pm.setGlobalOptions({ allowSelfIntersection: false });
+      // Polygone libre : autant de points que voulu, terminé par un double-clic (ou un clic sur le premier point).
+      instance.pm.setGlobalOptions({ allowSelfIntersection: false, finishOn: "dblclick", snappable: true });
       instance.pm.addControls({
         position: "topleft",
         drawMarker: false,
@@ -155,8 +166,7 @@ export default function SatelliteMap({
     trees?.forEach((t) => {
       const state = t.state ?? "PENDING";
       const selected = t.id === selectedId;
-      L.circle([t.lat, t.lon], {
-        radius: Math.max(t.radiusM, 0.8),
+      L.rectangle(squareBounds(t.lat, t.lon, Math.max(t.radiusM, 0.8)), {
         color: selected ? "#ffffff" : STATE_COLORS[state],
         weight: selected ? 3 : 1.5,
         fillColor: STATE_COLORS[state],
@@ -168,8 +178,7 @@ export default function SatelliteMap({
         .addTo(group);
     });
     gaps?.forEach((g) => {
-      L.circleMarker([g.lat, g.lon], {
-        radius: g.id === selectedId ? 7 : 4,
+      L.rectangle(squareBounds(g.lat, g.lon, g.id === selectedId ? 1.6 : 1), {
         color: STATE_COLORS.MISSING,
         weight: 2,
         dashArray: "2 3",

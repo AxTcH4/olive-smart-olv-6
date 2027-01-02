@@ -134,7 +134,7 @@ public class AnalysisOrchestrator {
             return;
         }
         List<AcquisitionRefDTO> acquisitions = candidates.stream()
-                .map(c -> new AcquisitionRefDTO(acquisitionId(c), c.acquisitionDate(), c.source(), c.sourceReference(), c.imageReference()))
+                .map(c -> new AcquisitionRefDTO(acquisitionId(c, job.getParcelId()), c.acquisitionDate(), c.source(), c.sourceReference(), c.imageReference()))
                 .toList();
         acquisitionRepository.saveAll(acquisitions.stream()
                 .map(a -> new AnalysisAcquisitionReference(job.getId(), a.acquisitionId())).toList());
@@ -211,9 +211,13 @@ public class AnalysisOrchestrator {
                 + risk.inspectionCandidateCount() + " à inspecter.");
     }
 
-    /** Même image, même identifiant : une acquisition réutilisée par plusieurs analyses garde son identité. */
-    static UUID acquisitionId(AcquisitionCandidate candidate) {
-        String key = candidate.source() + ":" + candidate.sourceReference() + ":" + candidate.acquisitionDate();
+    /**
+     * Même image et même parcelle, même identifiant : une acquisition réutilisée par plusieurs analyses de la parcelle
+     * garde son identité. La parcelle fait partie de la clé, car Tree Tracking rattache une acquisition à une seule
+     * parcelle : sans elle, une deuxième parcelle sur la même image retomberait sur l'acquisition de la première.
+     */
+    static UUID acquisitionId(AcquisitionCandidate candidate, UUID parcelId) {
+        String key = candidate.source() + ":" + candidate.sourceReference() + ":" + candidate.acquisitionDate() + ":" + parcelId;
         return UUID.nameUUIDFromBytes(key.getBytes(StandardCharsets.UTF_8));
     }
 

@@ -4,20 +4,22 @@ import {
   CalendarRange,
   Download,
   LocateFixed,
-  MapPinned,
   Play,
   Plane,
   Satellite,
+  Save,
   Square,
 } from "lucide-react";
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import {
   DataTable,
   ErrorAlert,
   PageHeader,
   StatusBadge,
 } from "@/components/common";
-import { SatelliteMap, STATE_COLORS } from "@/components/live";
+import { PlaceSearch, SatelliteMap, STATE_COLORS } from "@/components/live";
+import { useQuery } from "@/hooks/use-query";
+import { api } from "@/lib/api";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -30,8 +32,6 @@ import {
   NativeSelect,
   NativeSelectOption,
 } from "@/components/ui/native-select";
-import { useQuery } from "@/hooks/use-query";
-import { api } from "@/lib/api";
 import {
   detectParcel,
   type ImageryMetadata,
@@ -96,7 +96,6 @@ export function LiveDetectionPage() {
 }
 
 // --------------------------------------------------------------------------------------------- carte satellite
-const DEMO_ORCHARD = { lat: 33.8884, lon: -5.4228, zoom: 17 };
 
 type RunStatus = "running" | "done" | "stopped" | "error";
 
@@ -128,8 +127,12 @@ function SatelliteMode() {
     zoom?: number;
     key: number;
   } | null>(null);
-  const [mapKey, setMapKey] = useState(0);
   const abort = useRef<AbortController | null>(null);
+  const [mapKey, setMapKey] = useState(0);
+  const [parcelName, setParcelName] = useState("");
+  const [saving, setSaving] = useState(false);
+  const [savedMessage, setSavedMessage] = useState<string | null>(null);
+  // Parcelles de l'utilisateur connecté (un administrateur les voit toutes).
   const parcels = useQuery(api.supports.parcels ? "parcels" : null, () =>
     api.parcels.list(),
   );
@@ -225,9 +228,39 @@ function SatelliteMode() {
     const p = parcels.data?.find((x) => x.id === id);
     if (!p) return;
     setParcel(p.geometry);
-    setFlyTo(null); // sinon la carte recréée repartirait vers le dernier point visé au lieu de la parcelle
-    setMapKey((k) => k + 1); // redraws the map with the saved outline, still editable
+    setParcelName(p.name);
+    setFlyTo(null); // sinon la carte recréée repartirait vers le dernier point visé
+    setMapKey((k) => k + 1); // la carte est recréée avec le contour enregistré, toujours modifiable
     void run(p.geometry);
+  };
+
+  // Ouverture depuis la vue d'ensemble : /direct?parcelle=<id>
+  const wanted = useRef<string | null>(
+    typeof window === "undefined"
+      ? null
+      : new URLSearchParams(window.location.search).get("parcelle"),
+  );
+  useEffect(() => {
+    if (!wanted.current || !parcels.data) return;
+    const id = wanted.current;
+    wanted.current = null;
+    loadSavedParcel(id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [parcels.data]);
+
+  const saveParcel = async () => {
+    if (!parcel || !parcelName.trim()) return;
+    setSaving(true);
+    setSavedMessage(null);
+    try {
+      const saved = await api.parcels.create({ name: parcelName.trim(), geometry: parcel });
+      setSavedMessage(`Parcelle « ${saved.name} » enregistrée.`);
+      parcels.reload();
+    } catch (e) {
+      setError(e);
+    } finally {
+      setSaving(false);
+    }
   };
 
   const select = (id: string) => {
@@ -242,14 +275,7 @@ function SatelliteMode() {
     <div className="grid gap-4 xl:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)]">
       <div className="space-y-3">
         <div className="flex flex-wrap items-center gap-2">
-          <Button
-            size="sm"
-            variant="outline"
-            onClick={() => setFlyTo({ ...DEMO_ORCHARD, key: Date.now() })}
-            title="Verger survolé par le drone d’OliveTreeCrownsDb, près de Meknès"
-          >
-            <MapPinned /> Verger de Meknès
-          </Button>
+          <PlaceSearch onGo={setFlyTo} />
           <Button
             size="sm"
             variant="outline"
@@ -286,7 +312,9 @@ function SatelliteMode() {
               value=""
               onChange={(e) => loadSavedParcel(e.target.value)}
             >
-              <NativeSelectOption value="">Mes parcelles…</NativeSelectOption>
+              <NativeSelectOption value="">
+                Mes parcelles ({parcels.data?.length})…
+              </NativeSelectOption>
               {parcels.data?.map((p) => (
                 <NativeSelectOption key={p.id} value={p.id}>
                   {p.name}
@@ -324,10 +352,31 @@ function SatelliteMode() {
               <Play /> Détecter les oliviers
             </Button>
           )}
+          {api.supports.parcels && parcel && !running && (
+            <>
+              <input
+                className="h-9 w-48 rounded-md border bg-background px-2 text-sm"
+                placeholder="Nom de la parcelle"
+                value={parcelName}
+                onChange={(e) => setParcelName(e.target.value)}
+                maxLength={100}
+              />
+              <Button
+                variant="outline"
+                disabled={saving || !parcelName.trim()}
+                onClick={() => void saveParcel()}
+              >
+                <Save /> Enregistrer
+              </Button>
+            </>
+          )}
+          {savedMessage && (
+            <p className="text-sm text-emerald-700">{savedMessage}</p>
+          )}
           <p className="text-sm text-muted-foreground">
             {parcel
               ? "Modifiez le contour pour relancer la détection."
-              : "Dessinez la parcelle avec l’outil rectangle ou polygone, en haut à gauche de la carte."}
+              : "Dessinez la parcelle en haut à gauche de la carte : rectangle (carré), ou polygone libre (icône à plusieurs côtés) en cliquant autant de points que vous voulez, puis double-clic pour fermer. Les points se déplacent ensuite avec l’outil d’édition."}
           </p>
         </div>
         <Legend />
@@ -366,7 +415,7 @@ export function Legend({ withGaps = true }: { withGaps?: boolean }) {
         <span key={i.key} className="inline-flex items-center gap-1.5">
           <span
             className={cn(
-              "inline-block size-3 rounded-full border-2",
+              "inline-block size-3 border-2",
               i.key === "MISSING" && "border-dashed",
             )}
             style={{

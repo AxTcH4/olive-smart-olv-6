@@ -3,7 +3,8 @@
 Entraîné par scripts/couronnes_satellite_externes.py du projet Deep Learning (OAM-TCD, Bengaluru WorldView-3, arbres
 hyperarides d'Arabie saoudite, OQDS 2019 ; toutes les images ramenées à 0,5 m/px) : tuiles de 500 px
 (un bloc de 250 m), entrée 1024 px, une classe. La fiche du modèle (JSON) donne le seuil choisi sur la Validation, les
-scores sur le Test et l'empreinte SHA-256 du fichier ONNX, vérifiée au chargement.
+scores sur le Test et l'empreinte SHA-256 du fichier ONNX, vérifiée au chargement, et l'échelle d'entrée
+(`echelle_entree_m`, 0,5 m par défaut) à laquelle l'image est ramenée avant le réseau.
 Si le modèle est absent, la détection en direct retombe sur la méthode OpenCV.
 """
 from __future__ import annotations
@@ -52,7 +53,10 @@ def load_model(threads: int) -> SatYolo | None:
     so = ort.SessionOptions()
     so.intra_op_num_threads = threads
     session = ort.InferenceSession(str(MODEL_FILE), sess_options=so, providers=["CPUExecutionProvider"])
+    # échelle d'entrée : l'image est agrandie comme si son pixel faisait `echelle_entree_m` (0,30 m : choisie sur les
+    # blocs Wayback val des Pouilles, où les couronnes Esri à 0,5 m sont trop petites et floues pour le réseau)
     return SatYolo(session, float(card["seuil_score"]), int(card["tuile_px"]), int(card["entree_px"]),
+                   gsd_m=float(card.get("echelle_entree_m", card.get("gsd_m", 0.5))),
                    nms_iou=float(card.get("nms_iou", NMS_IOU)), arch=card.get("architecture", "YOLO11n"))
 
 

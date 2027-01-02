@@ -490,6 +490,19 @@ def test_process_frame_flags_crowns_cut_by_the_edge(monkeypatch):
     assert len(cut) == 1 and cut[0]["state"] == "UNKNOWN"
 
 
+@pytest.mark.parametrize("gsd", [0.0166, 0.0174])
+def test_process_frame_near_model_scale_keeps_pixel_coordinates(monkeypatch, gsd):
+    """Image à moins de 5 % de 1,7 cm/px : non redimensionnée, donc boîtes et positions non mises à l'échelle."""
+    box = {"cx": 700.0, "cy": 500.0, "box": [650.0, 450.0, 750.0, 550.0], "score": 0.9,
+           "contour": np.array([[650, 450], [750, 450], [750, 550], [650, 550]], float), "area_px": 7854.0}
+    monkeypatch.setattr(drone, "detect_crowns", lambda model, rgb: [dict(box)])
+    frame = drone.Frame(np.full((600, 800, 3), 120, np.uint8), geo.DronePose(LAT, LON, 61.0, 0.0), None, gsd)
+    r = drone.process_frame(object(), frame, None)
+    assert r["boxes"][0]["box"] == [650.0, 450.0, 750.0, 550.0]
+    expected = drone.locate_crowns([dict(box, area_m2=1.0, greenness=0.0)], 1.0, frame.pose, gsd, 800, 600)[0]
+    assert r["trees"][0]["lat"] == expected["lat"] and r["trees"][0]["lon"] == expected["lon"]
+
+
 def test_too_many_active_flights_is_429(monkeypatch):
     monkeypatch.setattr(drone, "_sessions", {})
     monkeypatch.setattr(drone, "MAX_SESSIONS", 2)
@@ -540,13 +553,13 @@ def _replay_events(monkeypatch, tmp_path, process):
 
 def test_replay_skips_unreadable_photo(monkeypatch, tmp_path):
     fake = {"detectionMs": 5, "count": 0, "boxes": [], "georeferenced": False}
-    events = _replay_events(monkeypatch, tmp_path, lambda model, frame, session: dict(fake))
+    events = _replay_events(monkeypatch, tmp_path, lambda model, frame, session, v2=None: dict(fake))
     assert [e["type"] for e in events] == ["start", "skipped", "frame", "done"]
     assert events[-1]["frames"] == 1 and events[-1]["skipped"] == 1
 
 
 def test_replay_always_ends_with_an_event(monkeypatch, tmp_path):
-    def boom(model, frame, session):
+    def boom(model, frame, session, v2=None):
         raise RuntimeError("panne")
     events = _replay_events(monkeypatch, tmp_path, boom)
     assert events[-1]["type"] == "error" and events[-1]["code"] == "REPLAY_FAILED"
@@ -617,3 +630,31 @@ def test_parcel_tree_on_block_seam_is_kept_once(fake_satellite):
     # avec : au plus quelques doublons aux coins où quatre blocs se touchent (décalage exagéré dans les deux axes)
     reference, shifted = count(0.0), count(2.5)
     assert abs(shifted - reference) <= 3, (shifted, reference)
+
+
+def test_process_frame_uses_drone_detector_when_loaded(monkeypatch):
+    from app.live import drone_v4
+    calls = {}
+
+    def fake_detect(session, rgb, threshold, scale=None, cfg=None, **kw):
+        calls["scale"] = scale
+        return {"boxes": np.array([[10.0, 10.0, 50.0, 50.0]]), "scores": np.array([0.9]), "scale": 1.0}
+    monkeypatch.setattr(drone_v4, "detect_frame", fake_detect)
+    monkeypatch.setattr(drone, "detect_crowns", lambda *a: pytest.fail("la v1 ne doit pas servir"))
+    v2 = drone_v4.ModelV3(object(), 0.5, drone_v4.ScaleConfig())
+    frame = drone.Frame(np.zeros((200, 300, 3), np.uint8), None, None, None)
+    r = drone.process_frame(None, frame, None, v2)
+    assert r["count"] == 1 and calls["scale"] is None          # résolution inconnue : échelle estimée
+    assert "estimée" in r["warning"]
+
+
+def test_video_frame_unknown_video_is_404():
+    from fastapi.testclient import TestClient
+    from app.main import app
+    with TestClient(app) as client:
+        r = client.post("/live/drone/videos/inconnue/frames", content=b"x")
+        assert r.status_code in (404, 503)
+        if client.app.state.yolo_v2 is not None:
+            assert r.status_code == 404
+            vid = client.post("/live/drone/videos").json()["data"]["videoId"]
+            assert vid

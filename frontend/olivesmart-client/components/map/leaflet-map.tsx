@@ -5,7 +5,7 @@ import "@geoman-io/leaflet-geoman-free";
 import "leaflet/dist/leaflet.css";
 import "@geoman-io/leaflet-geoman-free/dist/leaflet-geoman.css";
 import { useEffect, useEffectEvent, useRef, useState } from "react";
-import { TILE_URL } from "@/lib/config";
+import { SATELLITE_ATTRIBUTION, SATELLITE_TILE_URL } from "@/lib/config";
 import { cn } from "@/lib/utils";
 import type { PolygonGeometry } from "@/types/domain";
 
@@ -32,6 +32,8 @@ export interface LeafletMapProps {
 }
 
 const STROKE = "#3f6b2a";
+// Fond satellite, comme la vue d'ensemble et la détection en direct : les couronnes restent visibles.
+const OUTLINE = "#ffffff";
 // Text is passed as a node so that labels are never interpreted as HTML.
 const text = (value: string) => document.createTextNode(value) as unknown as HTMLElement;
 const toLatLngs = (geometry: PolygonGeometry) =>
@@ -46,9 +48,10 @@ export default function LeafletMap({ shapes, points, editable, className }: Leaf
 
   useEffect(() => {
     const instance = L.map(container.current!, { center: [31.628, -9.611], zoom: 15 });
-    L.tileLayer(TILE_URL, {
-      maxZoom: 19,
-      attribution: "&copy; OpenStreetMap",
+    L.tileLayer(SATELLITE_TILE_URL, {
+      maxZoom: 20,
+      maxNativeZoom: 18,
+      attribution: SATELLITE_ATTRIBUTION,
     }).addTo(instance);
 
     if (isEditable) {
@@ -66,7 +69,7 @@ export default function LeafletMap({ shapes, points, editable, className }: Leaf
       };
 
       instance.pm.setLang("fr");
-      instance.pm.setPathOptions({ color: STROKE });
+      instance.pm.setPathOptions({ color: OUTLINE });
       instance.pm.setGlobalOptions({ allowSelfIntersection: false });
       instance.pm.addControls({
         position: "topleft",
@@ -93,7 +96,7 @@ export default function LeafletMap({ shapes, points, editable, className }: Leaf
 
       const value = initialValue();
       if (value) {
-        const layer = L.polygon(toLatLngs(value), { color: STROKE }).addTo(instance);
+        const layer = L.polygon(toLatLngs(value), { color: OUTLINE, weight: 2, fillOpacity: 0.05 }).addTo(instance);
         adopt(layer);
         instance.fitBounds(layer.getBounds(), { padding: [30, 30], animate: false });
       }
@@ -112,23 +115,26 @@ export default function LeafletMap({ shapes, points, editable, className }: Leaf
     if (!map) return;
     const group = L.featureGroup().addTo(map);
     shapes?.forEach((shape) => {
-      L.polygon(toLatLngs(shape.geometry), { color: STROKE, pmIgnore: true })
+      L.polygon(toLatLngs(shape.geometry), { color: OUTLINE, weight: 2, fillOpacity: 0.05, pmIgnore: true })
         .bindTooltip(text(shape.name))
         .addTo(group);
     });
     points?.forEach((point) => {
-      L.circleMarker([point.latitude, point.longitude], {
-        radius: 8,
-        color: "#ffffff",
-        weight: 2,
-        fillColor: point.color ?? STROKE,
-        fillOpacity: 1,
+      // Arbre dessiné en carré, comme dans la détection en direct.
+      L.marker([point.latitude, point.longitude], {
+        icon: L.divIcon({
+          className: "",
+          html: `<span style="display:block;width:9px;height:9px;background:${point.color ?? STROKE};border:1px solid #fff;box-shadow:0 0 0 1px rgba(0,0,0,.25)"></span>`,
+          iconSize: [9, 9],
+          iconAnchor: [4.5, 4.5],
+        }),
+        keyboard: false,
         pmIgnore: true,
       })
         .bindTooltip(text(point.label))
         .addTo(group);
     });
-    if (group.getLayers().length) map.fitBounds(group.getBounds(), { padding: [30, 30], maxZoom: 17, animate: false });
+    if (group.getLayers().length) map.fitBounds(group.getBounds(), { padding: [30, 30], maxZoom: 18, animate: false });
     return () => {
       group.remove();
     };

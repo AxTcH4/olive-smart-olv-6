@@ -1,0 +1,35 @@
+{
+ "nom": "disparition_v4",
+ "version": 1,
+ "description": "Disparition apparente d'un arbre entre deux dates Esri Wayback : régression logistique sur logit(réseau de changement v4), logit(Siamese Esri) et log(1 - pic de corrélation locale) ; priorité d'inspection, pas un diagnostic",
+ "fichier_onnx": "disparition_v4.onnx",
+ "sha256_onnx": "8406f08176ede8c532408857b3034b09b7d4fc9c735e2a616561c124a39dea1f",
+ "entree": {
+  "resolution_m": 0.5,
+  "patch_px": 80,
+  "normalisation": "par date et par canal : (x - moyenne) / (écart-type + 8), pixels 0-255",
+  "tta": "moyenne des sigmoïdes des 4 quarts de tour"
+ },
+ "variables": [
+  "logit(p réseau v4)",
+  "logit(p Siamese Esri)",
+  "log(1 - pic)"
+ ],
+ "coefficients": [
+  0.33682317752830715,
+  0.7793814892479204,
+  2.334783235383988
+ ],
+ "constante": 2.854139260958945,
+ "pic_manquant": 0.8348442316055298,
+ "fenetre_demi_m": 10.0,
+ "recherche_m": 2.5,
+ "seuil": 0.36245129393909314,
+ "bas_bande_verifier": 0.19856493830659835,
+ "reglage": "blocs Wayback val des Pouilles (26/10/2018 -> 07/08/2021, vérité OQDS), seuil : 36 alertes sur 2 975 arbres présents val",
+ "test_neuf_lu_une_fois": "outputs/disparition_v4/test_neuf_resultats.json (choix 1e4bb5b5ac5941cd)",
+ "provenance": {
+  "scripts": "Project-JEE_DL/scripts/disparition_v4_*.py",
+  "choix": "outputs/disparition_v4/choix_fige_r2_s0_pic.json"
+ }
+}

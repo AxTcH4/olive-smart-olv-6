@@ -4,7 +4,7 @@
   "architecture": "YOLO11n",
   "description": "YOLO11n (pré-entraîné COCO) affiné sur des tuiles de 500 px à 0,5 m/px : OAM-TCD, Bengaluru WV3, arbres hyperarides et OQDS 2019",
   "nms_iou": 0.2,
-  "seuil_score": 0.12,
+  "seuil_score": 0.08,
   "sha256": "f9947b62928a97f2bad90d6c82d6055ecd761215f71477c629a8e2aa033ae563",
   "tuile_px": 500,
   "entree_px": 1024,
@@ -167,5 +167,88 @@
         "precision": 0.306
       }
     }
+  },
+  "echelle_entree_m": 0.3,
+  "seuil_score_avant_v2": 0.12,
+  "reglage_v2": {
+    "date": "2026-12-30",
+    "changement": "mêmes poids ; image agrandie à une échelle d'entrée de 0,30 m (au lieu de 0,5 m) et seuil 0,08 (au lieu de 0,12). Le coût d'inférence ne change pas pour un bloc de 512 px (4 passages du réseau dans les deux cas).",
+    "choix": "blocs Wayback val d'OQDS seulement (26 blocs recalés) : rappel maximal sous la contrainte d'une précision d'inventaire au moins égale à celle du réglage précédent, aux deux dates",
+    "validation_wayback": {
+      "date_ancienne_2018_rappel_oqds": [
+        0.119,
+        0.319
+      ],
+      "arraches_rappel": [
+        0.081,
+        0.285
+      ],
+      "date_recente_2021_rappel_oqds": [
+        0.221,
+        0.411
+      ],
+      "precision_inventaire_borne_basse": [
+        [
+          0.533,
+          0.557
+        ],
+        [
+          0.536,
+          0.536
+        ]
+      ]
+    },
+    "test_tenu_a_l_ecart": {
+      "description": "registre Xylella (2 221 arbres, 435 tuiles Wayback 2020-2023 en cache, jamais vues par le détecteur), lu une fois",
+      "rappel_3m": [
+        0.618,
+        0.658
+      ],
+      "rappel_3m_symptomatiques": [
+        0.607,
+        0.627
+      ],
+      "precision_lue_a_l_oeil": [
+        0.885,
+        0.84
+      ],
+      "precision_lue_ic95_ecart": [
+        -0.102,
+        0.009
+      ],
+      "f1_estime": [
+        0.728,
+        0.738
+      ],
+      "note": "précision estimée par lecture d'images à l'aveugle (120 vignettes, 3 strates), pas par une vérité terrain"
+    },
+    "meknes_mesure_locale": {
+      "avant": {
+        "precision": 0.882,
+        "recall": 0.563,
+        "f1": 0.687
+      },
+      "apres": {
+        "precision": 0.894,
+        "recall": 0.569,
+        "f1": 0.696
+      }
+    },
+    "chaine_comparaison_val": {
+      "arraches_candidats": [
+        10,
+        35
+      ],
+      "arraches_signales_disparus": [
+        3,
+        11
+      ],
+      "presents_signales": [
+        1,
+        7
+      ]
+    },
+    "ecartes": "miroirs à l'inférence (moins bon), échelles 0,25 / 0,33 / 0,36 / 0,4 / 0,6, élève affiné sur 870 tuiles Esri pseudo-étiquetées (moins bon que le maître sur val)",
+    "scripts": "Project-JEE_DL/scripts/detection_satellite_v2.py ; résultats dans Project-JEE_DL/outputs/detection_satellite_v2/"
   }
 }

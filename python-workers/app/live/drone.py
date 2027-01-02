@@ -31,7 +31,7 @@ from PIL import Image, ImageOps
 
 from ..common.api_response import WorkerError
 from ..image_processing import yolo_crowns
-from . import geo, tree_state
+from . import drone_v4, geo, tree_state
 
 TARGET_GSD_M = 0.017
 CROWN_HEIGHT_M = 2.0            # hauteur supposée du centre des couronnes : un objet en hauteur est déplacé sur la photo,
@@ -527,29 +527,41 @@ def assign_flight_states(trees: list[dict]) -> dict:
 
 
 # --------------------------------------------------------------------------- traitement d'une image
-def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: FlightSession | None) -> dict:
-    if model is None:
+def process_frame(model: yolo_crowns.YoloModel | None, frame: Frame, session: FlightSession | None,
+                  v2=None) -> dict:
+    """Détecte les couronnes d'une image ; le détecteur drone v4 (ou v2, même module) est utilisé quand il est chargé."""
+    if model is None and v2 is None:
         raise WorkerError(503, "MODEL_UNAVAILABLE", "Le modèle YOLO n'est pas chargé.")
     t0 = time.perf_counter()
     rgb, scale = frame.rgb, 1.0
     warning = None
+    gsd_model = None                                    # taille d'un pixel de l'image analysée
     if frame.gsd_m:
-        scale = frame.gsd_m / TARGET_GSD_M
-        if not 0.25 <= scale <= 4:
+        ratio = frame.gsd_m / TARGET_GSD_M
+        if not 0.25 <= ratio <= 4:
             raise WorkerError(422, "INCOMPATIBLE_RESOLUTION",
                               f"Résolution {frame.gsd_m * 100:.1f} cm/px : trop loin des 1,7 cm/px du modèle.")
-        if abs(scale - 1) > 0.05:
+        if abs(ratio - 1) > 0.05:
+            scale = ratio
             rgb = cv2.resize(rgb, None, fx=scale, fy=scale,
                              interpolation=cv2.INTER_AREA if scale < 1 else cv2.INTER_LINEAR)
+            gsd_model = TARGET_GSD_M
+        else:                                           # image gardée telle quelle : ses pixels, son échelle
+            gsd_model = frame.gsd_m
     else:
-        warning = ("Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
-                   "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
-    crowns = detect_crowns(model, rgb)
+        warning = ("Résolution au sol inconnue : l'échelle de l'image est estimée automatiquement." if v2 is not None
+                   else "Résolution au sol inconnue : l'image est analysée telle quelle. Le modèle attend environ "
+                        "1,7 cm par pixel (drone à environ 60 m avec une caméra 20 Mpx).")
+    if v2 is not None:
+        det = drone_v4.detect_frame(v2.session, rgb, v2.threshold, scale=1.0 if frame.gsd_m else None,
+                                    cfg=v2.scale_cfg, tta=v2.tta, merge=v2.merge, passes=v2.passes)
+        crowns = drone_v4.to_crowns(det)
+    else:
+        crowns = detect_crowns(model, rgb)
     hs, ws = rgb.shape[:2]
     for c in crowns:
         x1, y1, x2, y2 = c["box"]
         c["partial"] = bool(x1 <= EDGE_PX or y1 <= EDGE_PX or x2 >= ws - EDGE_PX or y2 >= hs - EDGE_PX)
-    gsd_model = TARGET_GSD_M if frame.gsd_m else None
     tree_state.crown_metrics(rgb, crowns, gsd_model or 1.0)
     detect_ms = round((time.perf_counter() - t0) * 1000)
 

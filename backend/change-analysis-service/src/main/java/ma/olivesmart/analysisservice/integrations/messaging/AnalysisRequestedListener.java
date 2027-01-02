@@ -51,9 +51,11 @@ public class AnalysisRequestedListener {
             log.info("AnalysisRequested ignoré pour le job {} : déjà traité ou inconnu", payload.jobId());
             return;
         }
-        Map<String, Object> geometry;
+        Map<String, Object> geometry = payload.parcelGeometry();
         try {
-            geometry = jobService.parcelGeometry(payload.parcelId());
+            if (geometry == null) {
+                geometry = jobService.parcelGeometry(payload.parcelId());
+            }
         } catch (AnalysisException e) {
             jobService.fail(payload.jobId(), e.getCode(), e.getMessage());
             return;

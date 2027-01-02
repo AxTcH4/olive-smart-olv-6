@@ -532,9 +532,11 @@ def test_esri_siamese_decides_by_default(fake_wayback, fake_yolo):
     done = asyncio.run(_collect(compare.compare_parcel(_square(), fake_yolo, siamese=esri)))[-1]
     assert done["type"] == "done", done
     assert done["summary"]["decision"] == "siamese"
-    assert done["summary"]["changeThreshold"] == pytest.approx(esri.threshold, abs=1e-4)
+    # seuil de la carte active (réseau v4 + Siamese Esri + corrélation locale, sinon combinaison v2)
+    assert done["summary"]["changeThreshold"] == pytest.approx(compare.active_card()["seuil"], abs=1e-4)
     assert len(done["disappeared"]) == len(REMOVED) and done["toVerify"] == []
-    assert all(d["changeProbability"] > 0.9 for d in done["disappeared"])
+    assert all(d["correlationPeak"] is not None and d["siameseProbability"] > 0.9 for d in done["disappeared"])
+    assert all(d["changeProbability"] >= compare.active_card()["seuil"] for d in done["disappeared"])
 
 
 def test_esri_siamese_can_be_switched_off(fake_wayback, fake_yolo, monkeypatch):
@@ -555,6 +557,9 @@ def test_esri_verify_band(monkeypatch):
     from types import SimpleNamespace
     args = _decide_inputs()
     esri = _fake_esri()
+    monkeypatch.setitem(compare._combine_cache, "card", None)      # Siamese seul (sans la combinaison)
+    monkeypatch.setitem(compare._v4_cache, "v4", None)
+    monkeypatch.setattr(compare, "GRID_CANDIDATES", False)          # seuls les trois arbres non retrouvés
     lo, thr = esri.card["bande_G3"][0], esri.threshold
     probs = iter([thr + 0.01, (lo + thr) / 2, lo - 0.01])
     monkeypatch.setattr(compare, "siamese_probability", lambda s, a, b, pa, pb, g: (
@@ -565,6 +570,28 @@ def test_esri_verify_band(monkeypatch):
     assert r["gone"][order[0]] and r["doubt"][order[1]] and r["present"][order[2]]
 
 
+def test_grid_candidate_recovers_tree_missed_at_first_date(monkeypatch):
+    """Arbre arraché que le détecteur n'a pas vu à la date ancienne : la grille des deux dates le rend candidat (le
+    Siamese décide ensuite) ; sans GRID_CANDIDATES, il n'est pas examiné."""
+    from types import SimpleNamespace
+    a, b, cov_a, cov_b, same, parcel_mask, det_a, det_b, shift, gsd = _decide_inputs()
+    i, j = REMOVED.__iter__().__next__()
+    gx, gy = 12 * i + 6 - 127121 * 256, 12 * j + 6 - 104813 * 256          # centre de l'arbre dans la mosaïque
+    pa = det_a[0]
+    miss = np.linalg.norm(pa - [gx, gy], axis=1) <= 3
+    assert miss.sum() == 1
+    det_a = (pa[~miss], det_a[1][~miss], det_a[2], det_a[3])
+    monkeypatch.setattr(compare, "siamese_probability", lambda s, x, y, p, q, g: (
+        np.full(len(p), 0.99), np.zeros(len(p)), np.zeros(len(p))))
+    args = (a, b, cov_a, cov_b, same, parcel_mask, det_a, det_b, shift, gsd, SimpleNamespace(threshold=0.5), _fake_esri())
+    r = compare.decide(*args)
+    near = np.linalg.norm(r["points"] - [gx, gy], axis=1) <= r["tol"]
+    assert (near & r["fromGrid"] & r["examined"]).any()
+    monkeypatch.setattr(compare, "GRID_CANDIDATES", False)
+    r = compare.decide(*args)
+    assert not (np.linalg.norm(r["points"] - [gx, gy], axis=1) <= r["tol"]).any() and not r["fromGrid"].any()
+
+
 def test_api_parcel_comparison_uses_esri_siamese(client, fake_wayback, fake_yolo, monkeypatch):
     """La route passe le modèle Esri (pas le v2) à la comparaison."""
     monkeypatch.setattr(client.app.state, "sat_yolo", fake_yolo, raising=False)
@@ -573,4 +600,111 @@ def test_api_parcel_comparison_uses_esri_siamese(client, fake_wayback, fake_yolo
     done = [json.loads(line) for line in r.text.splitlines() if line][-1]
     assert done["type"] == "done", done
     assert done["summary"]["decision"] == "siamese"
-    assert done["summary"]["changeThreshold"] == pytest.approx(_fake_esri().threshold, abs=1e-4)
+    assert done["summary"]["changeThreshold"] == pytest.approx(compare.active_card()["seuil"], abs=1e-4)
+
+
+# --------------------------------------------------------------------------- combinaison Siamese Esri + corrélation locale
+def test_combine_card_is_consistent():
+    """Carte de la combinaison : deux coefficients positifs, bas de bande sous le seuil, fenêtre de 20 m."""
+    card = compare.combine_card()
+    assert card is not None and card["nom"] == "disparition_esri"
+    assert len(card["coefficients"]) == 2 and all(c > 0 for c in card["coefficients"])
+    assert 0 < card["bas_bande_verifier"] <= card["seuil"] < 1
+    assert card["fenetre_demi_m"] == 10.0 and card["recherche_m"] == 2.5
+
+
+def test_correlation_peak_high_when_unchanged_and_shift_tolerant():
+    """Même verger décalé de 2 px : pic proche de 1 ; arbre retiré au centre : pic plus bas ; fenêtre uniforme : NaN."""
+    rng = np.random.default_rng(0)
+    img = np.full((200, 200, 3), 170, np.uint8)
+    for y in range(10, 200, 14):
+        for x in range(10, 200, 14):
+            cv2.circle(img, (x + int(rng.integers(-2, 3)), y), 4, (60, 80, 50), -1)
+    shifted = np.roll(img, 2, axis=1)
+    removed = img.copy()
+    cv2.circle(removed, (94, 94), 7, (170, 170, 170), -1)
+    cv2.circle(removed, (108, 94), 7, (170, 170, 170), -1)
+    pts = np.array([[100.0, 100.0]])
+    same = compare.correlation_peak(img, shifted, pts, pts, 0.5)
+    gone = compare.correlation_peak(img, removed, pts, pts, 0.5)
+    assert same[0] > 0.95 and gone[0] < same[0] - 0.05
+    flat = np.full_like(img, 120)
+    assert np.isnan(compare.correlation_peak(flat, img, pts, pts, 0.5)[0])
+
+
+def test_combined_probability_monotone_and_missing_peak():
+    """Plus le Siamese est sûr et plus le voisinage a changé (pic bas), plus le score est haut ; pic manquant : médiane."""
+    card = compare.combine_card()
+    p = compare.combined_probability(card, np.array([0.1, 0.5, 0.5, 0.5]), np.array([0.8, 0.8, 0.4, np.nan]))
+    assert p[1] > p[0] and p[2] > p[1]
+    assert p[3] == pytest.approx(compare.combined_probability(card, np.array([0.5]),
+                                                              np.array([card["pic_manquant"]]))[0])
+
+
+def test_decide_uses_combined_score_for_esri(monkeypatch):
+    """Modèle Esri : la décision porte sur le score combiné et le seuil de sa carte ; sans carte, Siamese seul."""
+    from types import SimpleNamespace
+    args = _decide_inputs()
+    model = SimpleNamespace(threshold=0.5)
+    monkeypatch.setattr(compare, "siamese_probability",
+                        lambda s, a, b, pa, pb, g: (np.full(len(pa), 0.3), np.zeros(len(pa)), np.zeros(len(pa))))
+    card = dict(compare.combine_card())
+    monkeypatch.setitem(compare._combine_cache, "card", card)
+    monkeypatch.setitem(compare._v4_cache, "v4", None)              # combinaison v2 seule
+    monkeypatch.setattr(compare, "correlation_peak", lambda *a, **k: np.full(len(a[2]), 0.2))
+    r = compare.decide(*args, model, _fake_esri())
+    todo = r["examined"] & ~r["matched"]
+    expected = compare.combined_probability(card, np.array([0.3]), np.array([0.2]))[0]
+    assert np.allclose(r["probability"][todo], expected) and np.allclose(r["siameseProbability"][todo], 0.3)
+    assert r["changeThreshold"] == pytest.approx(card["seuil"], abs=1e-4)
+    assert (r["gone"][todo] == (expected >= card["seuil"])).all()
+    monkeypatch.setitem(compare._combine_cache, "card", None)
+    r = compare.decide(*args, model, _fake_esri())
+    assert np.allclose(r["probability"][todo], 0.3) and np.isnan(r["correlationPeak"]).all()
+    assert not r["gone"].any() and r["doubt"][todo].all()        # 0,3 : dans la bande du Siamese seul
+
+
+# --------------------------------------------------------------------------- réseau de changement v4
+def test_v4_card_and_model_load():
+    """Carte v4 : trois coefficients positifs, ONNX présent et conforme à son empreinte, bas de bande sous le seuil."""
+    import hashlib
+    v4 = compare.v4_model()
+    assert v4 is not None
+    card = v4[0]
+    assert card["nom"] == "disparition_v4" and len(card["coefficients"]) == 3 and all(c > 0 for c in card["coefficients"])
+    assert 0 < card["bas_bande_verifier"] <= card["seuil"] < 1
+    assert hashlib.sha256((config.MODELS_DIR / card["fichier_onnx"]).read_bytes()).hexdigest() == card["sha256_onnx"]
+    assert compare.active_card() is card
+
+
+def test_v4_probability_sees_a_removed_crown():
+    """Verger synthétique à 0,5 m : couronne centrale effacée à la date récente -> probabilité plus haute que pour
+    le même arbre inchangé ; sortie dans [0, 1]."""
+    img = np.full((240, 240, 3), (150, 120, 95), np.uint8)
+    for y in range(12, 240, 14):
+        for x in range(12, 240, 14):
+            cv2.circle(img, (x, y), 4, (45, 70, 40), -1)
+    removed = img.copy()
+    cv2.circle(removed, (124, 124), 6, (150, 120, 95), -1)
+    pts = np.array([[124.0, 124.0]])
+    v4 = compare.v4_model()
+    same = compare.v4_probability(v4, img, img, pts, pts, 0.5)
+    gone = compare.v4_probability(v4, img, removed, pts, pts, 0.5)
+    assert 0 <= same[0] <= 1 and 0 <= gone[0] <= 1 and gone[0] > same[0]
+
+
+def test_decide_uses_v4_combination(monkeypatch):
+    """Avec la carte v4 : score = combinaison des trois variables, seuil de la carte v4, champ du réseau rempli."""
+    from types import SimpleNamespace
+    args = _decide_inputs()
+    monkeypatch.setattr(compare, "siamese_probability",
+                        lambda s, a, b, pa, pb, g: (np.full(len(pa), 0.3), np.zeros(len(pa)), np.zeros(len(pa))))
+    monkeypatch.setattr(compare, "correlation_peak", lambda *a, **k: np.full(len(a[2]), 0.2))
+    monkeypatch.setattr(compare, "v4_probability", lambda v, a, b, pa, pb, g: np.full(len(pa), 0.9))
+    r = compare.decide(*args, SimpleNamespace(threshold=0.5), _fake_esri())
+    todo = r["examined"] & ~r["matched"]
+    card = compare.v4_model()[0]
+    expected = compare.combined_probability_v4(card, np.array([0.9]), np.array([0.3]), np.array([0.2]))[0]
+    assert np.allclose(r["probability"][todo], expected) and np.allclose(r["changeNetProbability"][todo], 0.9)
+    assert r["changeThreshold"] == pytest.approx(card["seuil"], abs=1e-4)
+    assert (r["gone"][todo] == (expected >= card["seuil"])).all()

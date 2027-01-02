@@ -80,9 +80,11 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `POST /live/parcel-detection` | `{"geometry": Polygon GeoJSON}` dessiné sur la carte | `start`, `imagery`, `trees` (par bloc de 250 m), `done`, `metadata`, `error` |
 | `POST /live/drone/flights` | — | `{flightId}` : les images suivantes sont fusionnées dans ce vol |
 | `POST /live/drone/frames?flightId&lat&lon&heightM&yawDeg&gsdCm` | octets JPEG/PNG (photo de drone ou image d'une vidéo) | couronnes, emprise au sol, arbres du vol |
+| `POST /live/drone/videos` | — | `{videoId}` : vidéo sans GPS, chaque arbre n'est compté qu'une fois |
+| `POST /live/drone/videos/{videoId}/frames` | octets JPEG/PNG (image de la vidéo) | couronnes de l'image, `uniqueTrees`, état du recalage |
 | `POST /live/drone/demo` | `{"maxFrames"?}` | rejoue un vol réel enregistré (`OLIVESMART_DRONE_DEMO_DIR`) : `start`, `frame`, `skipped`, `done` |
 | `GET /live/imagery-versions?lat&lon` | point WGS 84 | versions de la carte satellite (Esri Wayback) où l'image change en ce point, avec date de prise de vue et capteur |
-| `POST /live/parcel-comparison` | `{"geometry", "versions"?: [n1, n2], "dates"?: [d1, d2]}` | compare deux dates : `start`, `imagery`, `trees`, `alignment`, `done` (arbres disparus et à vérifier), `error` |
+| `POST /live/parcel-comparison` | `{"geometry", "versions"?: [n1, n2], "dates"?: [d1, d2], "mode"?: "defaut" \| "large"}` | compare deux dates : `start`, `imagery`, `trees`, `alignment`, `done` (arbres disparus et à vérifier), `error`. `"large"` (v7, facultatif) cherche plus de disparus : test neuf Pouilles rappel 0,74 / précision 0,71 (v4 0,32 / 0,74) ; Meknès précision 0,96, 0,34 fausse alerte pour 100 arbres |
 
 - **Image satellite** : tuiles Esri World Imagery au zoom 18 (environ 0,5 m/px), mises en cache sur disque. Ce n'est
   pas une image du jour : `imagery.metadata` (ou l'événement `metadata`, si le service d'Esri répond plus tard)
@@ -166,8 +168,10 @@ Réponses en flux NDJSON (une ligne JSON par événement) : la carte se remplit 
 | `siamese_v2_seed0..4.onnx` + `siamese_v2.json` | Siamese CNN v2, ensemble de 5 graines | WorldView-2 RGB 8 bits, 0,5 m (OQDS, Pouilles) | Scores identiques à l'étude DL sur le Test OQDS (écart max 1,5e-7) |
 | `siamese_esri_seed0..4.onnx` + `siamese_esri.json` | Siamese CNN (architecture v2, patch de 48 px) entraîné pour le rendu Esri sur des paires OQDS recalées, ensemble de 5 graines ; comparaison de dates en direct | Tuiles Esri Wayback 0,5 m (Pouilles, vérité OQDS) | Blocs test Wayback : PR-AUC 0,403, ROC-AUC 0,932, 42 arrachés sur 141 au seuil (35 alertes sur 2 870) ; version 1 (copie dans `Project-JEE_DL/outputs/siamese_robuste/ancien/`) : 0,375, 0,913, 49 (46 alertes) |
 | `couronnes_yolo11n.onnx` + `couronnes_yolo11n.json` | YOLO11n, détection de couronnes | Images drone ≈ 1,7 cm/px | Test OliveTreeCrownsDb : F1 0,82, mAP50 0,84 |
+| `couronnes_drone_v4.onnx` + `couronnes_drone_v4.json` | YOLO11n drone v4, deux classes (olivier / autre arbre, seuls les oliviers sont rendus), échelle automatique ; `couronnes_drone_v2` en repli, puis v1 | Images drone, résolution connue ou non | Meknès F1 0,969 (v2 0,960) ; champs grecs tenus à l'écart P 0,84 / R 0,94 (v2 0,90 / 0,85) ; nouveaux sites (Achaïe, Turquie) P 0,38 / R 0,41 (v2 0,21 / 0,18) : pas fiable sur des oliveraies d'un type jamais vu |
+| `couronnes_drone_v2.onnx` + `couronnes_drone_v2.json` | YOLO11n drone v2 (repli) | idem | Oliveraies étrangères du test v2 : P 0,88 / R 0,68 |
 | — (`opencv_crowns.py`) | Méthode OpenCV (différence de gaussiennes) | Satellite 0,3-0,7 m | Test OQDS : précision 0,45, rappel 0,53, F1 0,48 |
-| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,69, précision 0,88, rappel 0,56 (OpenCV 0,56) |
+| `couronnes_sat_yolo11n.onnx` + `couronnes_sat_yolo11n.json` | YOLO11n satellite (détection en direct) | Satellite ≈ 0,5 m (tuiles Esri zoom 18) | Test, F1 moyen de 4 jeux : 0,64 (OpenCV 0,21). Meknès, jamais vu : F1 local 0,70, précision 0,89, rappel 0,57 (OpenCV 0,56) |
 
 Le détecteur satellite est entraîné sur des jeux publics où **tous** les arbres sont étiquetés (OAM-TCD, Bengaluru
 WorldView-3, arbres hyperarides, CC BY 4.0) et sur OQDS 2019, ramenés à 0,5 m/px. OQDS seul ne suffit pas : ses points
@@ -175,6 +179,10 @@ ne couvrent qu'environ la moitié des couronnes visibles, et ceux de 2020-2021 n
 Le modèle, son seuil (0,12) et le recouvrement de la NMS (0,2) sont choisis sur la Validation ; YOLO11s (+0,008 de F1,
 3,7 fois plus lent sur CPU) et l'ajout d'AgroForestree (moins bon) ont été essayés et écartés ; le verger de Meknès, absent de l'entraînement, sert de test
 indépendant avec les arbres du vol drone comme référence (`couronnes_sat_yolo11n.json`, `test_independant_meknes`).
+Réglage v2 (mêmes poids, `reglage_v2` dans la fiche) : l'image est agrandie à une échelle d'entrée de 0,30 m et le seuil
+passe à 0,08, choisis sur les blocs Wayback val des Pouilles. À précision d'inventaire égale, le rappel des oliviers OQDS
+sur l'image GeoEye 2018 passe de 0,12 à 0,32 (arrachés : 0,08 à 0,28). Test tenu à l'écart (registre Xylella, lu une fois) :
+rappel 0,62 -> 0,66, mais précision lue à l'oeil 0,89 -> 0,84 (écart incertain) ; Meknès F1 local 0,687 -> 0,696.
 
 `siamese_v2.json` contient la normalisation, le seuil (0,7185, F1 maximal en Validation) et les garde-fous G1-G5,
 exportés du checkpoint d'entraînement : le worker n'a pas besoin de PyTorch. `siamese_esri.json` a la même forme ; sa
