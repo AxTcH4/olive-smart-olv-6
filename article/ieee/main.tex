@@ -188,7 +188,7 @@ The decisive comparison is with a logistic regression on descriptors of the same
 \label{fig:robust}
 \end{figure}
 
-\textbf{Anticipation.} Flagging in 2020 a tree that disappears in 2021, from 2019 and 2020 only, stays close to chance on held-out regions: AP 0.055 to 0.094 (chance 0.025), and inspecting 20\% of trees finds 24 to 28\% of future disappearances. We treat it as an exploratory lead.
+\textbf{Anticipation.} Flagging in 2020 a tree that disappears in 2021, from 2019 and 2020 only, stays close to chance on held-out regions: AP 0.055 to 0.094 (chance 0.025), and inspecting 20\% of trees finds 24 to 28\% of the following year's disappearances. We treat it as an exploratory lead.
 
 \subsection{Independent Test on Orthophotos}
 Twenty-four areas of Apulia, at least 10\,km from OQDS and 7\,km apart, were drawn by a fixed spatial rule from a public regional monitoring register~\cite{register}: 12 for training, 6 for validation, 6 for test. In each, 100 isolated crowns were sampled on the 2013 image. The protocol and code were frozen before the first label. The state of each crown in 2016, 2019 and 2023 (green, partial, dry, vanished, unreadable) was read by a single automatic image reader on shuffled sheets without area or model score; on 240 re-read crowns it gives the same state in 83\% of cases (kappa 0.80 for ``dry or vanished''). This is the consistency of one reader, not agreement between humans. \emph{Detection} asks whether a green or partial crown is dry or vanished at the next date; \emph{anticipation}, whether it will be so 3 or 4 years later. All models see the same co-registered 25.6\,m thumbnails.
