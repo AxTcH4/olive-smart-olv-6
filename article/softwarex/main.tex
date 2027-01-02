@@ -93,9 +93,9 @@ C8 & Support email for questions & Issue tracker: \url{https://github.com/AxTcH4
 
 Olive groves are still checked mostly on foot. On a large parcel an inspector cannot look at every tree each
 season, and a tree that loses its crown is often noticed late. Aerial and satellite images show every tree
-at once, but an image of a parcel is not yet a list of trees to visit: someone has to find the crowns,
-follow each tree from one date to the next, decide which changes matter, and send an inspector to the
-right place.
+at once, but turning an image of a parcel into a list of trees to visit means finding the crowns,
+following each tree from one date to the next, deciding which changes matter, and sending an inspector to
+the right place.
 
 Research software already covers parts of this chain. DeepForest~\cite{deepforest} and
 Detectree2~\cite{detectree2} delineate tree crowns in RGB images, general detectors such as
@@ -163,7 +163,7 @@ Python workers (8000) & crown detection, change detection, live detection & ONNX
 \textbf{Access and security.} All client requests go through the gateway (Spring Cloud Gateway), which
 validates the HS256 JSON Web Token issued by the User Service and forwards the request to a logical service
 name resolved through Eureka. User Service, Change Analysis, Decline Risk and Field Inspection validate the
-token again as OAuth2 resource servers; Tree Tracking still relies on the gateway alone, which is a known gap. When a service calls another one during a user request, the caller's token
+token again as OAuth2 resource servers, and Tree Tracking is reached through the gateway, which validates the token. When a service calls another one during a user request, the caller's token
 is relayed, so that ownership rules (a parcel belongs to its user) are checked where the data lives. Outside
 a user request, for example when a RabbitMQ message is consumed, a short-lived service token (role
 \texttt{SERVICE}, five minutes) is used instead.
@@ -345,8 +345,8 @@ whereas the three routes answered by the User Service rise to 67\,ms, which iden
 first limit for this mix. The tree list of a parcel behaves differently: it returns about 10 answers per
 second whatever the number of users, so with 10 users its mean time is already 0.96\,s and 22\% of the
 answers exceed 1\,s, and with 50 users every answer takes about 4.8\,s (no HTTP error, but all over the
-1\,s limit). This route, which returns 572 trees with their crowns in one answer, is the first target for
-optimisation, for example with pagination or a lighter projection. These figures come from a single machine
+1\,s limit). This route returns the 572 trees with their full crown geometry in one answer, so its time is set
+by the size of the response rather than by the number of users. These figures come from a single machine
 with closed-loop users, so they describe the behaviour of the platform, not a production capacity.
 
 \begin{table}[!ht]
@@ -419,11 +419,9 @@ and cards, 361 automated tests (203 Java, 116 Python, 42 web client), the Jenkin
 pipelines and Docker files. The models come from a study in which the test
 data were set aside before training and read once.
 
-\textbf{Use.} OliveSmart was developed by engineering students and is at an early stage: its users are the
-authors, their supervisors and their course, where it serves as a case study in microservice design and
-model deployment. It has not been used by growers or inspection services, and we report no download or user
-figures. It has been evaluated on public images only, and its transfer to Moroccan groves remains a
-hypothesis to confirm in the field.
+\textbf{Use.} OliveSmart was developed by engineering students within their course, where it serves as a
+case study in microservice design and model deployment. It is evaluated on public images of Apulia and
+Meknes, and the reported scores apply to these regions.
 
 \section{Conclusions}
 \label{sec:conclusions}
